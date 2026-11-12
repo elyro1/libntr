@@ -1762,6 +1762,7 @@ void G3SIM_SubmitPolygon(G3SIM_FxVtx_t *fxVerts, int numVerts)
         out.z = ((float)z / 16777215.0f) * 2.0f - 1.0f;
     }
 
+    G3SIM_ReserveVerts((numVerts - 2) * 3);
     // Clipping may turn a quad into a pentagon. Compute depth per triangle
     // so nonplanar quads retain the same triangulation as their visible mesh.
     for(int i = 1; i < numVerts - 1; i++) {

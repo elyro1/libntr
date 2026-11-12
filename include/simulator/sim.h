@@ -112,6 +112,44 @@ void SIM_SetFieldSurface(BOOL surface);
 // Field color grade, applied to the 3D world before fog and bloom; emissive
 // materials bypass it. Identity: tints of 1, exposure, saturation, contrast 1.
 void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float exposure, float saturation, float contrast);
+// A battle arena drawn in high resolution. Four field effects shade its
+// polygons from their world position, so they need SIM_SetFieldWorld: 30 the
+// backdrop's level ground (phase 0: its texture is a gradient from the
+// horizon, row by row, of which each row's mean color is used; phase 1: its
+// texture as mapped, smoothed), 31 the sky around it (phase 1: without the
+// clouds, for anything else that only needs smoothing), 32 a platform and 33
+// grass cards. The models' own textures give the colors, so their palette
+// fades and lighting carry over; the detail textures add what their
+// resolution lacks.
+#define SIM_ARENA_TEXTURES 2
+enum {
+    SIM_ARENA_GROUND_PLAIN, // the model's colors, smoothed
+    SIM_ARENA_GROUND_DETAIL, // with detail texture 0
+    SIM_ARENA_GROUND_TILES, // with detail texture 0 cut into slabs
+    SIM_ARENA_GROUND_WATER, // open water
+};
+enum {
+    SIM_ARENA_SKY_PLAIN, // the model's colors, smoothed
+    SIM_ARENA_SKY_CLOUDS, // with drifting clouds, and their shadows on the ground
+};
+typedef struct SIMArena {
+    float time; // seconds; animates wind, clouds and water
+    float wind[3]; // direction x and z, strength
+    float ground[4]; // SIM_ARENA_GROUND_*, the detail texture's size in world units, its strength, the ground's radius
+    float sky[4]; // SIM_ARENA_SKY_*, cloud cover (0 to 1), the height above the ground the clouds start at
+    float platforms[2][4]; // center x and z, radius, 1 if shown
+    float platform[4]; // 1 with detail texture 1, the texture's size in world units, its strength
+    float grass[4]; // tip color r, g, b and how much of it the blades take
+} SIMArena;
+// A detail texture (slot 0: the ground's, 1: the platforms'), RGBA, 4 bytes a
+// texel; NULL frees it. It stays until replaced.
+void SIM_SetArenaTexture(int slot, const u8 *rgba, int width, int height);
+// This frame's arena. Call before drawing with the arena's field effects.
+void SIM_SetArena(const SIMArena *arena);
+// The texture coordinate (0 to 1 across the texture) the ground polygons
+// drawn with field effect 30 since SIM_SetArena have at a world position.
+// FALSE where none of them covers it.
+BOOL SIM_GetArenaGroundCoord(float x, float z, float *s, float *t);
 int SIM_runNitroOSThread(void * thread);
 void * SIM_sndAlarm(void * arg);
 void SIM_u16ToRGB( u16 in, u8 * r, u8 *g, u8 * b );

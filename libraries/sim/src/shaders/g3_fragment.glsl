@@ -44,6 +44,16 @@ uniform int emitterCount;
 uniform vec2 reflectionDown;
 uniform vec3 worldFromClipOffset;
 uniform vec3 cameraWorld;
+// The battle arena (field effects 30 to 33; see SIM_SetArena). Detail
+// textures: 0 the ground's, 1 the platforms'.
+uniform sampler2D arenaTexture0;
+uniform sampler2D arenaTexture1;
+uniform vec3 arenaMean[2];
+// 0: time, wind x, z, strength. 1: ground kind, detail size, strength, the
+// ground's radius. 2: sky kind, cloud cover, the height the clouds start at.
+// 3, 4: a platform's center x, z, radius, shown. 5: platform detail on, size,
+// strength. 6: the grass's tip color and how much of it the blades take.
+uniform vec4 arena[8];
 smooth in vec2 fragTexCoord;
 noperspective in vec4 fragInColor;
 noperspective in vec4 coords;
@@ -102,6 +112,113 @@ float RainRings(vec2 pixelPosition, float time, int reach)
             brightness = max(brightness, (1.0 - smoothstep(0.35, 0.75, abs(d - radius))) * (1.0 - life) * ringActive);
         }
     return brightness;
+}
+
+float ArenaLuma(vec3 c)
+{
+    return dot(c, vec3(0.25, 0.5, 0.25));
+}
+// Fractal value noise in 0..1.
+float ArenaFbm(vec2 p, int octaves)
+{
+    float sum = 0.0, weight = 0.5, total = 0.0;
+    for (int i = 0; i < octaves; i++) {
+        sum += ValueNoise(p, 1.0) * weight;
+        total += weight;
+        p = p * 2.03 + vec2(17.3, 9.1);
+        weight *= 0.5;
+    }
+    return sum / total;
+}
+// The mean color of a row of the polygon's texture. An arena's ground
+// texture is a gradient from the horizon (its first row) towards the camera,
+// with streaks along it that only read at the DS's resolution.
+vec3 ArenaRow(int row)
+{
+    ivec2 size = textureSize(myTexture, 0);
+    row = clamp(row, 0, size.y - 1);
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 8; k++)
+        sum += texelFetch(myTexture, ivec2((k * size.x + size.x / 2) / 8, row), 0).rgb;
+    return sum / 8.0;
+}
+// That gradient at a texture coordinate, smooth between rows. The texture
+// repeats, but its first and last rows (the horizon and the ground nearest
+// the camera) do not blend into each other.
+vec3 ArenaGradient(float t)
+{
+    float y = fract(t) * float(textureSize(myTexture, 0).y) - 0.5;
+    float f = fract(y);
+    int row = int(floor(y));
+    // Catmull-Rom through the rows' means: no creases where rows meet.
+    vec3 a = ArenaRow(row - 1), b = ArenaRow(row), c = ArenaRow(row + 1), d = ArenaRow(row + 2);
+    vec3 color = b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)));
+    return clamp(color, vec3(0.0), vec3(1.0));
+}
+// The polygon's texture through a cubic B-spline, which rounds its texels
+// into smooth gradients instead of blocks. Wraps like a repeating texture.
+vec4 ArenaSmoothTexel(vec2 uv)
+{
+    ivec2 size = textureSize(myTexture, 0);
+    vec2 p = uv * vec2(size) - 0.5;
+    vec2 f = fract(p);
+    ivec2 corner = ivec2(floor(p)) - 1;
+    vec2 w[4] = vec2[4]((1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0,
+        (1.0 + 3.0 * f + 3.0 * f * f - 3.0 * f * f * f) / 6.0, f * f * f / 6.0);
+    vec4 sum = vec4(0.0);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+            ivec2 c = corner + ivec2(x, y);
+            c = ivec2(mod(vec2(c), vec2(size)));
+            sum += texelFetch(myTexture, c, 0) * (w[x].x * w[y].y);
+        }
+    return sum;
+}
+// How a detail texture's texel differs from the texture's mean color, at a
+// world position. Two copies, one turned a quarter and shifted, trade places
+// across large patches, which hides the texture's repeat.
+vec3 ArenaDetail(sampler2D detail, vec3 mean, vec2 p, float size)
+{
+    vec2 uv = p / size;
+    vec3 a = texture(detail, uv).rgb;
+    vec3 b = texture(detail, vec2(-uv.y, uv.x) + vec2(0.37, 0.61)).rgb;
+    return mix(a, b, smoothstep(0.42, 0.58, ValueNoise(p + 31.0, size * 0.85))) - mean;
+}
+// How much of a detail texture shows on a color: less on dark ground, and
+// none on black, so that it fades with the arena when a move darkens it.
+float ArenaDetailWeight(vec3 c)
+{
+    float luma = ArenaLuma(c);
+    return min(0.40 + luma, luma * 4.0);
+}
+// The lightest of the rows of the polygon's texture, a sky: what lights its
+// clouds, which then darken with it when a move fades the arena.
+vec3 ArenaSkyLight()
+{
+    ivec2 size = textureSize(myTexture, 0);
+    vec3 light = vec3(0.0);
+    for (int k = 0; k < 8; k++) {
+        int y = (k * size.y + size.y / 2) / 8;
+        vec3 row = (texelFetch(myTexture, ivec2(size.x / 4, y), 0).rgb + texelFetch(myTexture, ivec2(size.x * 3 / 4, y), 0).rgb) * 0.5;
+        if (ArenaLuma(row) > ArenaLuma(light))
+            light = row;
+    }
+    return light;
+}
+// How much cloud covers a point of the cloud layer.
+float ArenaCloud(vec2 p, float cover)
+{
+    float low = mix(0.60, 0.36, cover);
+    return smoothstep(low, low + 0.20, ArenaFbm(p, 4));
+}
+// How far the wind bends grass at a world position: slow gusts that travel
+// with the wind, and a quicker flutter.
+float ArenaSway(vec2 p)
+{
+    vec2 wind = arena[0].yz;
+    float time = arena[0].x;
+    float gust = ValueNoise(p - wind * time * 5.0, 9.0);
+    return (gust * gust * 1.6 + 0.12 * sin(time * 3.1 + p.x * 1.7 + p.y * 2.3)) * arena[0].w;
 }
 
 // Ground painted under a tree stump: anything but the stump's reds and browns.
@@ -215,6 +332,132 @@ void main()
         }
         shadedColor = vec4(fragInColor.rgb, fragInColor.a * opacity);
         if (fieldEffectMode == 17 || fieldEffectMode == 24) emitted = fragInColor.rgb;
+    }
+    if (fieldEffectMode >= 30 && fieldEffectMode <= 33 && useTexture == 1 && hasWorld) {
+        float time = arena[0].x;
+        vec2 wind = arena[0].yz;
+        vec3 tint = polygonMode == 0 ? fragInColor.rgb : vec3(1.0);
+        bool clouds = int(arena[2].x + 0.5) == 1;
+        vec3 c = texel.rgb;
+        float alpha = 1.0;
+        if (fieldEffectMode == 30) {
+            // The ground: its own colors, with the detail texture's texels
+            // (as differences from their mean) on top, less of them on dark
+            // ground and none towards the horizon's haze.
+            int kind = int(arena[1].x + 0.5);
+            c = fieldEffectPhase < 0.5 ? ArenaGradient(fragTexCoord.y) : ArenaSmoothTexel(fragTexCoord).rgb;
+            float reach = length(world.xz) / max(arena[1].w, 1.0);
+            float keep = 1.0 - smoothstep(0.40, 0.92, reach);
+            if (kind == 1 || kind == 2) {
+                vec3 detail = ArenaDetail(arenaTexture0, arenaMean[0], world.xz, arena[1].y);
+                if (kind == 2) {
+                    // Slabs, each a shade of its own, with dark joints.
+                    float slab = arena[1].y * 0.5;
+                    vec2 cell = world.xz / slab;
+                    vec2 joint = abs(fract(cell) - 0.5);
+                    float width = max(0.012, fwidth(cell.x) + fwidth(cell.y));
+                    float line = smoothstep(0.5 - width, 0.5 - width * 0.3, max(joint.x, joint.y));
+                    float shade = float(HashCell(ivec2(floor(cell))) & 255u) / 255.0 - 0.5;
+                    detail += shade * 0.05 - line * 0.16 * (1.0 - smoothstep(0.01, 0.06, width));
+                }
+                c = max(c + detail * arena[1].z * keep * ArenaDetailWeight(c), vec3(0.0));
+            } else if (kind == 3) {
+                // Open water: two layers of swell crossing each other, wider
+                // than deep, with light on their crests.
+                vec2 p = world.xz * vec2(0.22, 0.60);
+                float swell = ArenaFbm(p + vec2(time * 0.16, time * 0.09), 3) * 0.6
+                    + ArenaFbm(p * 2.3 - vec2(time * 0.21, -time * 0.13), 3) * 0.4;
+                float crest = smoothstep(0.56, 0.70, swell);
+                c = c * (0.86 + 0.30 * swell * keep) + vec3(0.75, 0.90, 1.0) * crest * 0.16 * keep;
+            }
+            // Clouds drift their shadows over open ground.
+            if (clouds) {
+                float shadow = ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
+                c *= 1.0 - 0.20 * shadow * keep;
+            }
+            // A platform shades the ground around its rim.
+            for (int i = 0; i < 2; i++)
+                if (arena[3 + i].w > 0.5) {
+                    float d = length(world.xz - arena[3 + i].xy) / arena[3 + i].z;
+                    c *= 1.0 - 0.30 * (1.0 - smoothstep(0.95, 1.40, d));
+                }
+        } else if (fieldEffectMode == 31) {
+            // The sky: its own colors, smoothed. The camera looks down at the
+            // arena, so what it shows of the sky is a low band of the wall
+            // around the ground, and the clouds are banks along that wall,
+            // drifting around it (phase 1: none, for what else stands there).
+            // They are lit from above: their density a little further up
+            // tells which side of a cloud a point is on.
+            vec4 smoothTexel = ArenaSmoothTexel(fragTexCoord);
+            c = smoothTexel.rgb;
+            alpha = smoothTexel.a;
+            float height = world.y - arena[2].z;
+            if (clouds && fieldEffectPhase < 0.5 && height > 0.0) {
+                vec2 p = vec2(atan(world.x, -world.z) * 20.0 + time * 0.010, height * 0.42);
+                // Flat bases: the banks are densest just above where they start.
+                float cover = arena[2].y - 0.10 * smoothstep(2.0, 9.0, height);
+                float cloud = ArenaCloud(p, cover);
+                if (cloud > 0.001) {
+                    float lit = clamp(0.60 + (cloud - ArenaCloud(p + vec2(0.07, 0.30), cover)) * 0.9, 0.0, 1.0);
+                    vec3 light = ArenaSkyLight();
+                    vec3 shade = mix(c, light * vec3(0.74, 0.80, 0.90), 0.60);
+                    vec3 white = mix(c, light, 0.94);
+                    c = mix(c, mix(shade, white, lit), cloud * smoothstep(0.0, 1.2, height) * 0.90);
+                }
+            }
+        } else if (fieldEffectMode == 32) {
+            // A platform: its texture smoothed, with the detail texture's
+            // texels on top.
+            vec4 smoothTexel = ArenaSmoothTexel(fragTexCoord);
+            c = smoothTexel.rgb;
+            alpha = smoothTexel.a;
+            if (arena[5].x > 0.5) {
+                vec3 detail = ArenaDetail(arenaTexture1, arenaMean[1], world.xz, arena[5].y);
+                c = max(c + detail * arena[5].z * ArenaDetailWeight(c), vec3(0.0));
+            }
+        } else {
+            // A card of grass blades standing on the ground. The texture
+            // coordinates carry, in s, the card's seed (whole part) and the
+            // place across it, and in t the ground texture's row under the
+            // card (whole part, less 32) and the height up it. The blades
+            // take the ground's color there, darker at their feet and
+            // lighter at their tips.
+            float seed = floor(fragTexCoord.x);
+            float across = fract(fragTexCoord.x);
+            float up = fract(fragTexCoord.y);
+            vec3 ground = ArenaRow(int(floor(fragTexCoord.y)) + 32);
+            float sway = ArenaSway(world.xz);
+            float cover = 0.0, tone = 0.0, height = 0.0;
+            float soft = max(fwidth(fragTexCoord.x), 0.0005);
+            for (int i = 0; i < 6; i++) {
+                uint h = HashCell(ivec2(int(seed) * 7 + i, i * 13 + 5));
+                float foot = (float(i) + 0.5) / 6.0 + (float(h & 255u) / 255.0 - 0.5) * 0.10;
+                float tall = 0.55 + 0.45 * float((h >> 8) & 255u) / 255.0;
+                float lean = (float((h >> 16) & 255u) / 255.0 - 0.5) * 0.22 + sway * 0.05;
+                float v = up / tall;
+                if (v >= 1.0)
+                    continue;
+                float center = foot + lean * v * v;
+                float halfWidth = 0.060 * (1.0 - pow(v, 1.6)) + 0.004;
+                float blade = 1.0 - smoothstep(halfWidth - soft, halfWidth + soft, abs(across - center));
+                if (blade > cover) {
+                    cover = blade;
+                    tone = float((h >> 24) & 255u) / 255.0;
+                    height = v;
+                }
+            }
+            if (cover < 0.5)
+                discard;
+            // The tip color only as far as the ground is lit.
+            float lightness = min(ArenaLuma(ground) * 2.5, 1.0);
+            vec3 tip = mix(ground * 1.45 + 0.04 * lightness, arena[6].rgb * lightness, arena[6].w);
+            c = mix(ground * 0.62, tip, smoothstep(0.0, 1.0, height)) * (0.88 + 0.24 * tone);
+            // Bent blades catch more light.
+            c *= 1.0 + 0.30 * sway * height;
+            if (clouds)
+                c *= 1.0 - 0.20 * ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
+        }
+        shadedColor = vec4(c * tint, alpha * fragInColor.a);
     }
     if (fieldEffectMode == 8) shadedColor.a *= fieldEffectPhase;
     // A character's cast shadow: its sprite drawn flat on the ground as a
