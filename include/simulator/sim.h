@@ -118,10 +118,12 @@ void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float 
 // horizon, row by row, of which each row's mean color is used; phase 1: its
 // texture as mapped, smoothed), 31 the sky around it (phase 1: without the
 // clouds, for anything else that only needs smoothing), 32 a platform and 33
-// grass cards. The models' own textures give the colors, so their palette
+// grass cards. 34 draws a polygon as it is. All five take the arena's
+// shadows. The models' own textures give the colors, so their palette
 // fades and lighting carry over; the detail textures add what their
 // resolution lacks.
 #define SIM_ARENA_TEXTURES 2
+#define SIM_ARENA_SHADOWS 8
 enum {
     SIM_ARENA_GROUND_PLAIN, // the model's colors, smoothed
     SIM_ARENA_GROUND_DETAIL, // with detail texture 0
@@ -138,8 +140,12 @@ typedef struct SIMArena {
     float ground[4]; // SIM_ARENA_GROUND_*, the detail texture's size in world units, its strength, the ground's radius
     float sky[4]; // SIM_ARENA_SKY_*, cloud cover (0 to 1), the height above the ground the clouds start at
     float platforms[2][4]; // center x and z, radius, 1 if shown
-    float platform[4]; // 1 with detail texture 1, the texture's size in world units, its strength
+    float platform[4]; // 1 with detail texture 1, the texture's size in world units, its strength, and with grass around the platforms the share of their radius their patch ends at (0: the whole model is drawn)
     float grass[4]; // tip color r, g, b and how much of it the blades take
+    // Soft shadows on the arena, ellipses on the ground: center x, z, the direction of the long axis x, z (a unit
+    // vector), half length, half width, strength (0 to 1)
+    int shadowCount;
+    float shadows[SIM_ARENA_SHADOWS][7];
 } SIMArena;
 // A detail texture (slot 0: the ground's, 1: the platforms'), RGBA, 4 bytes a
 // texel; NULL frees it. It stays until replaced.

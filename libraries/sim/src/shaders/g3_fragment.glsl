@@ -52,8 +52,13 @@ uniform vec3 arenaMean[2];
 // 0: time, wind x, z, strength. 1: ground kind, detail size, strength, the
 // ground's radius. 2: sky kind, cloud cover, the height the clouds start at.
 // 3, 4: a platform's center x, z, radius, shown. 5: platform detail on, size,
-// strength. 6: the grass's tip color and how much of it the blades take.
+// strength, where its patch ends with grass around it (0: its whole model). 6: the grass's tip color and how much of it the blades take.
 uniform vec4 arena[8];
+// What stands in the arena casts soft shadows on it. Two vectors a shadow, an
+// ellipse on the ground: its center x, z and the direction of its long axis;
+// one over its half length and half width, its strength.
+uniform vec4 arenaShadow[16];
+uniform int arenaShadowCount;
 smooth in vec2 fragTexCoord;
 noperspective in vec4 fragInColor;
 noperspective in vec4 coords;
@@ -204,6 +209,28 @@ vec3 ArenaSkyLight()
             light = row;
     }
     return light;
+}
+// Where a platform's patch ends when grass grows around it, as a share of
+// its radius: a ragged line instead of the model's round rim.
+float ArenaPatchEdge(vec2 p)
+{
+    return arena[5].w + (ValueNoise(p, 1.3) - 0.5) * 0.10 + (ValueNoise(p + 9.0, 0.45) - 0.5) * 0.05;
+}
+// How much light the arena's shadows leave at a point of the ground: each is
+// dark around its middle and fades out to its rim. Where shadows overlap the
+// darker one shows.
+float ArenaShadowLight(vec2 p)
+{
+    float shade = 0.0;
+    for (int i = 0; i < arenaShadowCount; i++) {
+        vec4 place = arenaShadow[i * 2], size = arenaShadow[i * 2 + 1];
+        vec2 d = p - place.xy;
+        vec2 e = vec2(dot(d, place.zw), dot(d, vec2(-place.w, place.z))) * size.xy;
+        float r = length(e);
+        if (r < 1.0)
+            shade = max(shade, (1.0 - smoothstep(0.42, 1.0, r)) * size.z);
+    }
+    return 1.0 - shade;
 }
 // How much cloud covers a point of the cloud layer.
 float ArenaCloud(vec2 p, float cover)
@@ -375,11 +402,15 @@ void main()
                 float shadow = ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
                 c *= 1.0 - 0.20 * shadow * keep;
             }
-            // A platform shades the ground around its rim.
+            // A platform shades the ground around its rim, or, with grass
+            // around it, the ground the grass stands on.
             for (int i = 0; i < 2; i++)
                 if (arena[3 + i].w > 0.5) {
                     float d = length(world.xz - arena[3 + i].xy) / arena[3 + i].z;
-                    c *= 1.0 - 0.30 * (1.0 - smoothstep(0.95, 1.40, d));
+                    if (arena[5].w > 0.0)
+                        c *= 1.0 - 0.22 * (1.0 - smoothstep(arena[5].w, arena[5].w + 0.45, d));
+                    else
+                        c *= 1.0 - 0.24 * (1.0 - smoothstep(0.98, 1.25, d));
                 }
         } else if (fieldEffectMode == 31) {
             // The sky: its own colors, smoothed. The camera looks down at the
@@ -415,43 +446,70 @@ void main()
                 vec3 detail = ArenaDetail(arenaTexture1, arenaMean[1], world.xz, arena[5].y);
                 c = max(c + detail * arena[5].z * ArenaDetailWeight(c), vec3(0.0));
             }
+            // With grass around it only the middle of the platform is drawn,
+            // as a patch in the grass: its rim and outline would show
+            // between the blades.
+            if (arena[5].w > 0.0) {
+                float d = 1e9;
+                for (int i = 0; i < 2; i++)
+                    if (arena[3 + i].w > 0.5)
+                        d = min(d, length(world.xz - arena[3 + i].xy) / arena[3 + i].z);
+                float edge = ArenaPatchEdge(world.xz);
+                if (d > edge)
+                    discard;
+                c *= 1.0 - 0.22 * smoothstep(edge - 0.16, edge, d);
+            }
         } else {
             // A card of grass blades standing on the ground. The texture
             // coordinates carry, in s, the card's seed (whole part) and the
             // place across it, and in t the ground texture's row under the
             // card (whole part, less 32) and the height up it. The blades
-            // take the ground's color there, darker at their feet and
-            // lighter at their tips.
+            // take the ground's color there.
             float seed = floor(fragTexCoord.x);
             float across = fract(fragTexCoord.x);
             float up = fract(fragTexCoord.y);
             vec3 ground = ArenaRow(int(floor(fragTexCoord.y)) + 32);
             float sway = ArenaSway(world.xz);
-            float cover = 0.0, tone = 0.0, height = 0.0;
             float soft = max(fwidth(fragTexCoord.x), 0.0005);
-            for (int i = 0; i < 6; i++) {
+            // A tuft: blades that stand close at their feet and fan out,
+            // each curving further the higher it gets. Of the blades over a
+            // pixel the shortest is in front.
+            const int blades = 9;
+            float front = 2.0, tone = 0.0, height = 0.0, side = 0.0;
+            for (int i = 0; i < blades; i++) {
                 uint h = HashCell(ivec2(int(seed) * 7 + i, i * 13 + 5));
-                float foot = (float(i) + 0.5) / 6.0 + (float(h & 255u) / 255.0 - 0.5) * 0.10;
-                float tall = 0.55 + 0.45 * float((h >> 8) & 255u) / 255.0;
-                float lean = (float((h >> 16) & 255u) / 255.0 - 0.5) * 0.22 + sway * 0.05;
+                float slot = (float(i) + 0.5) / float(blades);
+                float foot = mix(0.5, slot, 0.50) + (float(h & 255u) / 255.0 - 0.5) * 0.06;
+                float tall = 0.45 + 0.55 * float((h >> 8) & 255u) / 255.0;
+                float lean = (slot - 0.5) * 0.32 + (float((h >> 16) & 255u) / 255.0 - 0.5) * 0.14 + sway * 0.04;
                 float v = up / tall;
-                if (v >= 1.0)
+                if (v >= 1.0 || tall >= front)
                     continue;
-                float center = foot + lean * v * v;
-                float halfWidth = 0.060 * (1.0 - pow(v, 1.6)) + 0.004;
-                float blade = 1.0 - smoothstep(halfWidth - soft, halfWidth + soft, abs(across - center));
-                if (blade > cover) {
-                    cover = blade;
-                    tone = float((h >> 24) & 255u) / 255.0;
+                float halfWidth = (0.034 + 0.022 * float((h >> 24) & 255u) / 255.0) * (1.0 - pow(v, 1.8)) + 0.003;
+                float x = across - (foot + lean * v * (0.35 + 0.65 * v));
+                if (abs(x) < halfWidth + soft * 0.5) {
+                    front = tall;
+                    tone = float((h >> 4) & 255u) / 255.0;
                     height = v;
+                    side = x / halfWidth;
                 }
             }
-            if (cover < 0.5)
+            if (front > 1.5)
                 discard;
-            // The tip color only as far as the ground is lit.
+            // Dark where the blades stand together, the ground's color up
+            // the blade and lighter towards its tip, as far as the ground is
+            // lit. One half of a blade is lighter than the other, and blades
+            // and tufts each differ a little, some yellower, some bluer.
             float lightness = min(ArenaLuma(ground) * 2.5, 1.0);
-            vec3 tip = mix(ground * 1.45 + 0.04 * lightness, arena[6].rgb * lightness, arena[6].w);
-            c = mix(ground * 0.62, tip, smoothstep(0.0, 1.0, height)) * (0.88 + 0.24 * tone);
+            // Richer rather than paler than the ground: a bright ground's
+            // color only washes out when it is made lighter.
+            vec3 rich = max(mix(vec3(ArenaLuma(ground)), ground, 1.30), vec3(0.0));
+            vec3 tip = mix(rich * 1.20 + 0.02 * lightness, arena[6].rgb * lightness, arena[6].w);
+            c = mix(rich * 0.45, rich * 0.95, smoothstep(0.0, 0.45, height));
+            c = mix(c, tip, smoothstep(0.30, 1.0, height));
+            float tuft = float(HashCell(ivec2(int(seed), 91)) & 255u) / 255.0;
+            c *= mix(vec3(1.07, 1.0, 0.84), vec3(0.93, 1.0, 1.05), tone * 0.6 + tuft * 0.4);
+            c *= (1.0 - 0.13 * clamp(side, -1.0, 1.0)) * (0.80 + 0.28 * front);
             // Bent blades catch more light.
             c *= 1.0 + 0.30 * sway * height;
             if (clouds)
@@ -459,6 +517,10 @@ void main()
         }
         shadedColor = vec4(c * tint, alpha * fragInColor.a);
     }
+    // The shadows of what stands in the arena, on its ground, platforms and
+    // grass, and on what else is drawn as it is (34).
+    if (fieldEffectMode >= 30 && fieldEffectMode <= 34 && arenaShadowCount > 0 && hasWorld)
+        shadedColor.rgb *= ArenaShadowLight(world.xz);
     if (fieldEffectMode == 8) shadedColor.a *= fieldEffectPhase;
     // A character's cast shadow: its sprite drawn flat on the ground as a
     // dark silhouette of the given opacity. The outline softens with distance

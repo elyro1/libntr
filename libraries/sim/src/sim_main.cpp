@@ -581,6 +581,20 @@ void SIM_SetArena(const SIMArena *arena) {
   G3SIM_BeginArenaGround(sFieldWorldFromClip, sFieldWorldOffset);
   glProgramUniform4fv(program, glGetUniformLocation(program, "arena"), 8, &values[0][0]);
   glProgramUniform3fv(program, glGetUniformLocation(program, "arenaMean"), SIM_ARENA_TEXTURES, &sArenaMeans[0][0]);
+  float shadows[SIM_ARENA_SHADOWS * 2][4] = {};
+  int shadowCount = arena->shadowCount < 0 ? 0 : arena->shadowCount > SIM_ARENA_SHADOWS ? SIM_ARENA_SHADOWS : arena->shadowCount;
+  for (int i = 0; i < shadowCount; i++) {
+    const float *shadow = arena->shadows[i];
+    shadows[i * 2][0] = shadow[0];
+    shadows[i * 2][1] = shadow[1];
+    shadows[i * 2][2] = shadow[2];
+    shadows[i * 2][3] = shadow[3];
+    shadows[i * 2 + 1][0] = 1.0f / (shadow[4] > 0.01f ? shadow[4] : 0.01f);
+    shadows[i * 2 + 1][1] = 1.0f / (shadow[5] > 0.01f ? shadow[5] : 0.01f);
+    shadows[i * 2 + 1][2] = shadow[6];
+  }
+  glProgramUniform4fv(program, glGetUniformLocation(program, "arenaShadow"), SIM_ARENA_SHADOWS * 2, &shadows[0][0]);
+  glProgramUniform1i(program, glGetUniformLocation(program, "arenaShadowCount"), shadowCount);
   for (int slot = 0; slot < SIM_ARENA_TEXTURES; slot++) {
     char name[32];
     snprintf(name, sizeof(name), "arenaTexture%d", slot);
