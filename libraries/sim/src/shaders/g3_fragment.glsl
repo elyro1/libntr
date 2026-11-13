@@ -52,8 +52,13 @@ uniform vec3 arenaMean[2];
 // 0: time, wind x, z, strength. 1: ground kind, detail size, strength, the
 // ground's radius. 2: sky kind, cloud cover, the height the clouds start at.
 // 3, 4: a platform's center x, z, radius, shown. 5: platform detail on, size,
-// strength, where its patch ends with grass around it (0: its whole model). 6: the grass's tip color and how much of it the blades take.
+// strength, where its patch ends with grass around it (0: its whole model).
+// 6: the grass's tip color and how much of it the blades take. 7: the ground
+// as a mirror: how much of an image it shows, up to which height, how much
+// ripples break the image up, 1 if the platforms mirror too.
 uniform vec4 arena[8];
+// The view's depth (-1 to 1) at a clip w: x + y / w. For mode 35's Z buffer.
+uniform vec2 arenaDepth;
 // What stands in the arena casts soft shadows on it. Two vectors a shadow, an
 // ellipse on the ground: its center x, z and the direction of its long axis;
 // one over its half length and half width, its strength.
@@ -248,6 +253,25 @@ float ArenaSway(vec2 p)
     return (gust * gust * 1.6 + 0.12 * sin(time * 3.1 + p.x * 1.7 + p.y * 2.3)) * arena[0].w;
 }
 
+// The height of open water's swell at a point, 0 to 1: two layers crossing
+// each other, wider than deep.
+float ArenaSwell(vec2 q)
+{
+    float time = arena[0].x;
+    vec2 p = q * vec2(0.22, 0.60);
+    return ArenaFbm(p + vec2(time * 0.16, time * 0.09), 3) * 0.6
+        + ArenaFbm(p * 2.3 - vec2(time * 0.21, -time * 0.13), 3) * 0.4;
+}
+// How far a point is from the nearer platform that shows, in its radii.
+float ArenaPlatformReach(vec2 p)
+{
+    float d = 1e9;
+    for (int i = 0; i < 2; i++)
+        if (arena[3 + i].w > 0.5)
+            d = min(d, length(p - arena[3 + i].xy) / arena[3 + i].z);
+    return d;
+}
+
 // Ground painted under a tree stump: anything but the stump's reds and browns.
 bool StumpDisc(vec4 c)
 {
@@ -287,7 +311,7 @@ void main()
         texel = texture(myTexture, fragTexCoord);
         shadedColor = polygonMode == 0 ? texel * fragInColor : texel;
         // Cast shadows blur past the sprite's outline; see mode 23.
-        if( shadedColor.a <= 0.0 && fieldEffectMode != 23) {
+        if( shadedColor.a <= 0.0 && fieldEffectMode != 23 && fieldEffectMode != 35) {
             discard;
         }
     } else {
@@ -389,13 +413,75 @@ void main()
                 }
                 c = max(c + detail * arena[1].z * keep * ArenaDetailWeight(c), vec3(0.0));
             } else if (kind == 3) {
-                // Open water: two layers of swell crossing each other, wider
-                // than deep, with light on their crests.
-                vec2 p = world.xz * vec2(0.22, 0.60);
-                float swell = ArenaFbm(p + vec2(time * 0.16, time * 0.09), 3) * 0.6
-                    + ArenaFbm(p * 2.3 - vec2(time * 0.21, -time * 0.13), 3) * 0.4;
-                float crest = smoothstep(0.56, 0.70, swell);
-                c = c * (0.86 + 0.30 * swell * keep) + vec3(0.75, 0.90, 1.0) * crest * 0.16 * keep;
+                // Open water. Its swell tilts the surface, which mirrors the
+                // sky: the horizon's color, more of it the flatter the water
+                // is seen, the cloud banks along the sky's wall, and the sun
+                // behind the arena as glints on the crests. The model's own
+                // gradient is the water's color underneath.
+                float swell = ArenaSwell(world.xz);
+                float tilt = 0.8 * keep;
+                vec3 normal = normalize(vec3((swell - ArenaSwell(world.xz + vec2(0.25, 0.0))) * tilt, 0.25,
+                    (swell - ArenaSwell(world.xz + vec2(0.0, 0.25))) * tilt));
+                vec3 view = normalize(world - cameraWorld);
+                vec3 mirrored = reflect(view, normal);
+                mirrored.y = abs(mirrored.y) + 0.02;
+                vec3 horizon = ArenaRow(0);
+                float level = min(ArenaLuma(horizon) * 1.8, 1.0);
+                float fresnel = pow(1.0 - clamp(dot(-view, normal), 0.0, 1.0), 5.0);
+                vec3 deep = c * (0.58 + 0.30 * swell * keep);
+                c = mix(deep, horizon, clamp(0.02 + 0.40 * fresnel, 0.0, 0.34));
+                if (clouds) {
+                    // Where the mirrored ray meets the sky's wall
+                    float flat_ = max(length(mirrored.xz), 0.001);
+                    vec2 along = mirrored.xz / flat_;
+                    float b = dot(world.xz, along);
+                    float radius = max(arena[1].w, 1.0);
+                    float reach2 = max(radius * radius - dot(world.xz, world.xz) + b * b, 0.0);
+                    float run = -b + sqrt(reach2);
+                    vec2 hit = world.xz + along * run;
+                    float height = run * mirrored.y / flat_ * 0.30;
+                    vec2 q = vec2(atan(hit.x, -hit.y) * 20.0 + time * 0.010, height * 0.42);
+                    float cloud = ArenaCloud(q, arena[2].y) * smoothstep(0.0, 1.2, height) * (1.0 - smoothstep(14.0, 30.0, height));
+                    c = mix(c, mix(horizon, vec3(1.0), 0.40) * level, cloud * 0.30);
+                }
+                vec3 sun = normalize(vec3(-0.42, 0.30, -0.86));
+                float glint = pow(max(dot(mirrored, sun), 0.0), 90.0) + 0.10 * pow(max(dot(mirrored, sun), 0.0), 24.0);
+                c += vec3(1.0, 0.96, 0.86) * glint * 0.50 * level * keep;
+                // Foam where the water laps at a platform: a ragged band
+                // that swells and ebbs around its rim, and rings that run
+                // out from it and fade.
+                for (int i = 0; i < 2; i++)
+                    if (arena[3 + i].w > 0.5) {
+                        vec2 from = world.xz - arena[3 + i].xy;
+                        float d = length(from) / arena[3 + i].z;
+                        if (d > 1.9)
+                            continue;
+                        float angle = atan(from.y, from.x);
+                        float ragged = ArenaFbm(world.xz * 1.5 + vec2(time * 0.10, -time * 0.07), 3);
+                        float lap = 1.09 + 0.05 * sin(time * 0.8 + angle * 3.0 + float(i) * 2.0) + (ragged - 0.5) * 0.16;
+                        float foam = (1.0 - smoothstep(lap, lap + 0.14, d)) * smoothstep(0.30, 0.55, ragged + (lap - d) * 1.6);
+                        // Lacy: holes open in it away from the rim
+                        float lace = smoothstep(0.02, 0.10, abs(ArenaFbm(world.xz * 3.4 - vec2(time * 0.12, time * 0.05), 2) - 0.5));
+                        foam *= mix(1.0, lace, smoothstep(lap - 0.10, lap + 0.10, d));
+                        float phase = fract(time * 0.16 + float(i) * 0.5);
+                        float ring = 1.08 + phase * 0.62 + (ragged - 0.5) * 0.10;
+                        foam = max(foam, (1.0 - smoothstep(0.0, 0.035, abs(d - ring))) * (1.0 - phase) * (1.0 - phase) * 0.55
+                            * smoothstep(0.35, 0.50, ragged + 0.12));
+                        // Whiter than the light the water's material is drawn in
+                        vec3 white = mix(horizon, vec3(1.0), 0.92) * (0.25 + 0.75 * level) * mix(vec3(1.0), tint, 0.5) / max(tint, vec3(0.6));
+                        c = mix(c, white, foam * 0.95);
+                    }
+            }
+            // Polished slabs: light from above lies on them as a soft sheen
+            // towards the far wall, each slab catching a little more or less.
+            if (kind == 2 && arena[7].x > 0.0) {
+                vec3 view = normalize(world - cameraWorld);
+                vec3 mirrored = vec3(view.x, -view.y, view.z);
+                float slabShade = float(HashCell(ivec2(floor(world.xz / (arena[1].y * 0.5)))) & 255u) / 255.0;
+                float sheen = pow(max(dot(mirrored, normalize(vec3(0.0, 0.42, -0.91))), 0.0), 10.0);
+                float graze = pow(1.0 - clamp(-view.y, 0.0, 1.0), 4.0);
+                c += (c * 0.9 + 0.10 * ArenaDetailWeight(c)) * (sheen * 0.55 + graze * 0.30) * (0.80 + 0.40 * slabShade)
+                    * min(arena[7].x * 3.0, 1.0);
             }
             // Clouds drift their shadows over open ground.
             if (clouds) {
@@ -409,7 +495,7 @@ void main()
                     float d = length(world.xz - arena[3 + i].xy) / arena[3 + i].z;
                     if (arena[5].w > 0.0)
                         c *= 1.0 - 0.22 * (1.0 - smoothstep(arena[5].w, arena[5].w + 0.45, d));
-                    else
+                    else if (kind != 3)
                         c *= 1.0 - 0.24 * (1.0 - smoothstep(0.98, 1.25, d));
                 }
         } else if (fieldEffectMode == 31) {
@@ -516,6 +602,54 @@ void main()
                 c *= 1.0 - 0.20 * ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
         }
         shadedColor = vec4(c * tint, alpha * fragInColor.a);
+    }
+    // A sprite's image in the arena's ground: the sprite's polygons, turned
+    // over about the line on the screen where it stands (the effect's phase,
+    // -1 to 1 up the screen), shown at the point of the ground each pixel
+    // looks at. How far that point is from the ground under the line, towards
+    // the camera, tells how high up the sprite the pixel's part of the image
+    // is: the image fades with it. On water the swell shifts the image's rows
+    // sideways and breaks it into streaks, more the further from the sprite.
+    if (fieldEffectMode == 35) {
+        vec2 ndc = (gl_FragCoord.xy - depthViewport.xy) * 2.0 / depthViewport.zw - 1.0;
+        vec3 ray = worldFromClip * vec3(ndc, 1.0);
+        vec3 footRay = worldFromClip * vec3(ndc.x, fieldEffectPhase, 1.0);
+        if (fieldWorld != 1 || useTexture != 1 || arena[7].x <= 0.0 || ray.y > -0.00001
+            || footRay.y > -0.00001 || ndc.y > fieldEffectPhase)
+            discard;
+        float groundW = -worldFromClipOffset.y / ray.y;
+        vec2 ground = (ray * groundW + worldFromClipOffset).xz;
+        vec2 foot = (footRay * (-worldFromClipOffset.y / footRay.y) + worldFromClipOffset).xz;
+        float height = length(ground - foot) * cameraWorld.y / max(length(ground - cameraWorld.xz), 0.001);
+        float reach = ArenaPlatformReach(ground);
+        bool onPlatform = reach < 1.0;
+        if (onPlatform && arena[7].w < 0.5)
+            discard;
+        // The ground's depth here, a little nearer; a mirroring platform
+        // lies on the ground, so its image is nearer by more.
+        float nearerW = groundW * (onPlatform ? 0.95 : 0.998);
+        gl_FragDepth = clamp(useWBuffer == 1 ? nearerW * (4096.0 / 16777215.0)
+            : (arenaDepth.x + arenaDepth.y / nearerW) * 0.5 + 0.5, 0.0, 1.0);
+        float time = arena[0].x;
+        float ripple = arena[7].z;
+        vec2 uv = fragTexCoord;
+        float streak = 1.0;
+        if (ripple > 0.0) {
+            float spread = min(0.35 + height * 0.35, 1.6) * ripple;
+            float swell = ArenaSwell(ground * vec2(1.0, 2.2));
+            float wave = sin(ground.y * 9.0 + time * 2.2 + swell * 14.0);
+            float perPixel = max(length(dFdx(ground)), 0.00001);
+            uv += dFdx(fragTexCoord) * (wave * 0.16 * spread / perPixel);
+            streak = mix(1.0, smoothstep(-0.55, 0.35, sin(ground.y * 5.0 - time * 1.3 + swell * 22.0)), min(spread * 0.75, 0.9));
+        }
+        vec4 image = texture(myTexture, uv);
+        float alpha = image.a * fragInColor.a * arena[7].x * streak * (1.0 - smoothstep(0.0, max(arena[7].y, 0.01), height));
+        // None far out, where the ground fades into its horizon
+        alpha *= 1.0 - smoothstep(0.40, 0.92, length(ground) / max(arena[1].w, 1.0));
+        if (alpha < 0.02)
+            discard;
+        vec3 c = polygonMode == 0 ? image.rgb * fragInColor.rgb : image.rgb;
+        shadedColor = vec4(c * (ripple > 0.0 ? vec3(0.86, 0.93, 1.0) : vec3(0.94)), min(alpha, 0.97));
     }
     // The shadows of what stands in the arena, on its ground, platforms and
     // grass, and on what else is drawn as it is (34).

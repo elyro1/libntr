@@ -1019,6 +1019,25 @@ void G3SIM_FlushArray()
 	G3SIM_ApplyFog(fog);
 
 
+        // A sprite's image in an arena's ground (mode 35) is blended over the
+        // ground now, before the sprite itself is drawn over it: the image
+        // lies where the ground is, in front of whatever part of the sprite
+        // reaches below its feet. It leaves the depth as it is, and its
+        // overlapping cells blend once, by the polygon ID.
+        if (sFieldEffectMode == 35) {
+            glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "alphaPass"), 0);
+            glEnable(GL_STENCIL_TEST);
+            glStencilMask(0x7f);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+            glStencilFunc(GL_NOTEQUAL, 0x40 | s_curPolygonAttr.polygonId, 0x7f);
+            glDepthMask(GL_FALSE);
+            glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            G3SIM_DrawArray();
+            glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_STENCIL_TEST);
+            glStencilMask(0xff);
+        } else
 	// If this is a translucent draw, save it for the end of the frame to render it last
         if (
             (s_texImageParam.textureFormat == GX_TEXFMT_A3I5

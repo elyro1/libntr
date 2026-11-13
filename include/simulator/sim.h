@@ -119,7 +119,11 @@ void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float 
 // texture as mapped, smoothed), 31 the sky around it (phase 1: without the
 // clouds, for anything else that only needs smoothing), 32 a platform and 33
 // grass cards. 34 draws a polygon as it is. All five take the arena's
-// shadows. The models' own textures give the colors, so their palette
+// shadows. 35 draws a sprite as its image in the ground: its polygons are the
+// sprite's, turned over below the ground (y 0), and show where the ground is
+// seen through them, blended over it as SIMArena.mirror says. They are drawn
+// at once, whatever their alpha, so draw them after the ground and before
+// what stands on it. The models' own textures give the colors, so their palette
 // fades and lighting carry over; the detail textures add what their
 // resolution lacks.
 #define SIM_ARENA_TEXTURES 2
@@ -128,7 +132,7 @@ enum {
     SIM_ARENA_GROUND_PLAIN, // the model's colors, smoothed
     SIM_ARENA_GROUND_DETAIL, // with detail texture 0
     SIM_ARENA_GROUND_TILES, // with detail texture 0 cut into slabs
-    SIM_ARENA_GROUND_WATER, // open water
+    SIM_ARENA_GROUND_WATER, // open water: swell that mirrors the sky, and foam around the platforms
 };
 enum {
     SIM_ARENA_SKY_PLAIN, // the model's colors, smoothed
@@ -142,6 +146,12 @@ typedef struct SIMArena {
     float platforms[2][4]; // center x and z, radius, 1 if shown
     float platform[4]; // 1 with detail texture 1, the texture's size in world units, its strength, and with grass around the platforms the share of their radius their patch ends at (0: the whole model is drawn)
     float grass[4]; // tip color r, g, b and how much of it the blades take
+    // The ground as a mirror (field effect 35): how much of an image it shows (0: none, and no gloss on slabs), the
+    // height up to which it shows what stands on it, how much ripples break the image up (0: a still floor), and 1
+    // if the platforms mirror as the ground does
+    float mirror[4];
+    // For field effect 35 under a Z buffer: the view's depth (-1 to 1) at a clip w is depth[0] + depth[1] / w
+    float depth[2];
     // Soft shadows on the arena, ellipses on the ground: center x, z, the direction of the long axis x, z (a unit
     // vector), half length, half width, strength (0 to 1)
     int shadowCount;
