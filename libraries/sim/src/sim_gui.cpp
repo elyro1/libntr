@@ -290,7 +290,8 @@ void Main() {
     }
     if (!stackedFooter) ImGui::SameLine();
     if (ImGui::Button(resume)) SetEnabled(false);
-    const char *saveHint = sPage == Page::Gameplay ? "Gameplay changes use Save" : "Settings save automatically";
+    // The project's Gameplay page edits rules that are stored along with the game's save.
+    const char *saveHint = sPage == Page::Gameplay ? "Kept when you save the game" : "Settings save automatically";
     if (footerWidth > (stackedFooter ? resumeWidth : controlsWidth) + style.ItemSpacing.x +
             ImGui::CalcTextSize(saveHint).x) {
         ImGui::SameLine();
