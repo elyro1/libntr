@@ -118,7 +118,7 @@ void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float 
 // horizon, row by row, of which each row's mean color is used; phase 1: its
 // texture as mapped, smoothed), 31 the sky around it (phase 1: without the
 // clouds, for anything else that only needs smoothing), 32 a platform and 33
-// grass cards. 34 draws a polygon as it is. All five take the arena's
+// grass cards (phase 1: stationary scenery). 34 draws a polygon as it is. All five take the arena's
 // shadows. 35 draws a sprite as its image in the ground: its polygons are the
 // sprite's, turned over below the ground (y 0), and show where the ground is
 // seen through them, blended over it as SIMArena.mirror says. They are drawn
@@ -126,7 +126,7 @@ void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float 
 // what stands on it. The models' own textures give the colors, so their palette
 // fades and lighting carry over; the detail textures add what their
 // resolution lacks.
-#define SIM_ARENA_TEXTURES 2
+#define SIM_ARENA_TEXTURES 3
 #define SIM_ARENA_SHADOWS 8
 enum {
     SIM_ARENA_GROUND_PLAIN, // the model's colors, smoothed
@@ -155,12 +155,13 @@ typedef struct SIMArena {
     float mirror[4];
     // For field effect 35 under a Z buffer: the view's depth (-1 to 1) at a clip w is depth[0] + depth[1] / w
     float depth[2];
+    float scenery[3]; // BW field ID (0 disables pixel scenery), fade 0..1, target RGB555
     // Soft shadows on the arena, ellipses on the ground: center x, z, the direction of the long axis x, z (a unit
     // vector), half length, half width, strength (0 to 1)
     int shadowCount;
     float shadows[SIM_ARENA_SHADOWS][7];
 } SIMArena;
-// A detail texture (slot 0: the ground's, 1: the platforms'), RGBA, 4 bytes a
+// An arena texture (0: ground, 1: platforms, 2: pixel scenery), RGBA, 4 bytes a
 // texel; NULL frees it. It stays until replaced.
 void SIM_SetArenaTexture(int slot, const u8 *rgba, int width, int height);
 // This frame's arena. Call before drawing with the arena's field effects.

@@ -48,6 +48,8 @@ uniform vec3 cameraWorld;
 // textures: 0 the ground's, 1 the platforms'.
 uniform sampler2D arenaTexture0;
 uniform sampler2D arenaTexture1;
+uniform sampler2D arenaTexture2;
+uniform vec3 arenaScenery;
 uniform vec3 arenaMean[2];
 // 0: time, wind x, z, strength. 1: ground kind, detail size, strength, the
 // ground's radius. 2: sky kind, cloud cover, cloud base height, pixel scenery.
@@ -507,6 +509,8 @@ void main()
         bool pixel = arena[2].w > 0.5;
         int skyKind = int(arena[2].x + 0.5);
         bool meadow = skyKind == 4;
+        int scene = int(arenaScenery.x);
+        bool town = scene == 2 || scene == 3;
         bool clouds = skyKind == 1 || skyKind == 3 || meadow;
         vec3 c = texel.rgb;
         float alpha = 1.0;
@@ -517,16 +521,45 @@ void main()
             int kind = int(arena[1].x + 0.5);
             float reach = length(world.xz) / max(arena[1].w, 1.0);
             float keep = 1.0 - smoothstep(0.40, 0.92, reach);
-            if (meadow)
+            if (scene != 0) {
+                vec2 p = world.xz;
+                float variation = ValueNoise(p, 6.0) * 0.72 + ValueNoise(p, 1.6) * 0.28;
+                float band = floor(variation * 7.0) / 7.0;
+                vec3 floorColor;
+                if (town) {
+                    // Offset courses of paving stones. Fade fine joints into the distance.
+                    vec2 cell = p / vec2(3.2, 1.8);
+                    vec2 width = fwidth(cell);
+                    cell.x += floor(cell.y) * 0.5;
+                    vec2 edge = abs(fract(cell) - 0.5);
+                    vec2 seam = smoothstep(vec2(0.48, 0.465) - width * 0.55, vec2(0.48, 0.465) + width * 0.55, edge);
+                    float joint = max(seam.x, seam.y);
+                    float stone = float(HashCell(ivec2(floor(cell))) & 255u) / 255.0;
+                    floorColor = scene == 2 ? vec3(0.78, 0.69, 0.61) : vec3(0.60, 0.51, 0.59);
+                    floorColor += (stone - 0.5) * 0.10 - joint * 0.14 * (1.0 - smoothstep(0.06, 0.24, width.y));
+                    floorColor += vec3(0.14, 0.10, 0.055) * (1.0 - keep);
+                } else if (scene == 6) {
+                    floorColor = mix(vec3(0.14, 0.35, 0.27), vec3(0.63, 0.78, 0.31), band);
+                } else if (scene == 7 || scene == 16) {
+                    floorColor = scene == 7 ? vec3(0.67, 0.56, 0.49) : vec3(0.82, 0.55, 0.36);
+                    floorColor += (band - 0.4) * 0.24;
+                } else {
+                    floorColor = scene == 5 ? mix(vec3(0.28, 0.15, 0.23), vec3(0.76, 0.37, 0.24), band)
+                        : mix(vec3(0.16, 0.14, 0.32), vec3(0.30, 0.52, 0.68), band);
+                    floorColor *= 0.74 + 0.26 * keep;
+                    if (scene == 37) floorColor += vec3(0.19, 0.29, 0.30);
+                }
+                c = floorColor;
+            } else if (meadow) {
                 c = MeadowTurf(world.xz) * ArenaRow(0);
-            else {
+            } else {
                 c = fieldEffectPhase < 0.5 ? ArenaGradient(fragTexCoord.y) : ArenaSmoothTexel(fragTexCoord).rgb;
                 if (pixel && (clouds || skyKind == 2) && kind != 3)
                     c = mix(c, ArenaPixelHaze(c), smoothstep(0.40, 0.85, reach));
             }
             if (kind == 1 || kind == 2) {
                 vec3 detail = ArenaDetail(arenaTexture0, arenaMean[0], world.xz, arena[1].y);
-                if (kind == 2) {
+                if (kind == 2 && !town) {
                     // Slabs, each a shade of its own, with dark joints.
                     float slab = arena[1].y * 0.5;
                     vec2 cell = world.xz / slab;
@@ -615,6 +648,9 @@ void main()
                 float shadow = ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
                 c *= 1.0 - 0.20 * shadow * keep;
             }
+            // Carry the blue ice haze down over the distant edge of the floor.
+            if (scene == 37)
+                c = mix(c, vec3(0.39, 0.53, 0.66) / max(tint, vec3(0.45)), smoothstep(0.5, 0.98, reach));
             // A platform shades the ground around its rim, or, with grass
             // around it, the ground the grass stands on.
             for (int i = 0; i < 2; i++)
@@ -636,7 +672,16 @@ void main()
             c = smoothTexel.rgb;
             alpha = smoothTexel.a;
             float height = world.y - arena[2].z;
-            if (meadow && fieldEffectPhase < 0.5) {
+            if (scene != 0) {
+                // A full turn of the sky drum, with the ground at row zero.
+                float u = fract(atan(world.x, -world.z) / 6.2831853 + 0.5);
+                float density = town || scene == 16 ? 7.3 : scene == 7 ? 6.7 : 5.7;
+                ivec2 at = ivec2(u * 3072.0, clamp(world.y * density, 0.0, 127.0));
+                vec3 panorama = texelFetch(arenaTexture2, at, 0).rgb;
+                if (scene == 37) panorama = mix(panorama, vec3(0.68, 0.93, 1.0), 0.45);
+                c = panorama;
+                alpha = 1.0;
+            } else if (meadow && fieldEffectPhase < 0.5) {
                 c = MeadowSky(world, time);
             } else if (pixel && clouds && fieldEffectPhase < 0.5) {
                 if (skyKind == 3)
@@ -675,7 +720,11 @@ void main()
                 sand += vec3(0.12, 0.14, 0.11) * step(0.79, rim) * (0.65 + ripple);
                 sand *= mix(1.0, 0.72, smoothstep(0.86, 0.96, rim));
                 c = sand * min(1.0, max(c.r, c.g) * 1.65) * (1.0 + ripple * 0.10);
-            } else if (meadow && arena[5].w > 0.0 && c.g > c.r) {
+            } else if (scene == 4 || scene == 5) {
+                // Pick up the local crystal light on the ledge, preserving its sculpted relief.
+                vec3 light = scene == 4 ? vec3(0.69, 0.93, 1.20) : vec3(1.25, 0.81, 0.46);
+                c = mix(c, light * ArenaLuma(c), 0.85 * (1.0 - arenaScenery.y));
+            } else if ((meadow || scene == 6) && arena[5].w > 0.0 && c.g > c.r) {
                 float rim = smoothstep(0.18, arena[5].w, ArenaPlatformReach(world.xz));
                 c = mix(vec3(0.75, 0.86, 0.45), vec3(0.38, 0.69, 0.39), rim) * min(1.0, c.g * 1.4);
             }
@@ -696,6 +745,17 @@ void main()
                     discard;
                 c *= 1.0 - 0.22 * smoothstep(edge - 0.16, edge, d);
             }
+        } else if (scene != 0 && fieldEffectPhase > 0.5) {
+            // The whole part of s selects a cutout above the panorama.
+            ivec2 at = ivec2(int(floor(fragTexCoord.x)) * 64, 128) + ivec2(fract(fragTexCoord) * 64.0);
+            vec4 cutout = texelFetch(arenaTexture2, at, 0);
+            if (cutout.a < 0.5) discard;
+            // The dark caves use unlit ground materials. Crystals give off their own light.
+            if (scene == 4 || scene == 5 || scene == 37) {
+                tint = vec3(1.0);
+                if (scene == 37) cutout.rgb = mix(cutout.rgb, vec3(0.75, 0.96, 1.0), 0.47);
+            }
+            c = cutout.rgb;
         } else {
             // A card of grass blades standing on the ground. The texture
             // coordinates carry, in s, the card's seed (whole part) and the
@@ -772,6 +832,14 @@ void main()
             }
             if (clouds)
                 c *= 1.0 - 0.20 * ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
+        }
+        // The panorama, floor and cutouts have no model palette. Apply the move's
+        // fade directly so the old sky and ground never bleed through.
+        if (scene != 0 && arenaScenery.y > 0.0 && fieldEffectMode != 32
+            && (fieldEffectMode != 33 || fieldEffectPhase > 0.5)) {
+            int target = int(arenaScenery.z);
+            vec3 fade = vec3(target & 31, (target >> 5) & 31, (target >> 10) & 31) / 31.0;
+            c = mix(c, fade, arenaScenery.y);
         }
         shadedColor = vec4(c * tint, alpha * fragInColor.a);
     }

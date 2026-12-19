@@ -538,24 +538,30 @@ void SIM_SetArenaTexture(int slot, const u8 *rgba, int width, int height) {
   }
   glActiveTexture(GL_TEXTURE0 + s_ArenaTexUnit + slot);
   if (rgba != nullptr && width > 0 && height > 0) {
-    // The shader adds a texel's difference from the texture's mean color.
-    double sum[3] = {};
-    for (int i = 0; i < width * height; i++)
-      for (int c = 0; c < 3; c++) sum[c] += rgba[i * 4 + c];
-    for (int c = 0; c < 3; c++) sArenaMeans[slot][c] = (float)(sum[c] / (255.0 * width * height));
     glGenTextures(1, &sArenaTextures[slot]);
     glBindTexture(GL_TEXTURE_2D, sArenaTextures[slot]);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    // The ground is seen at a shallow angle, where plain mipmaps blur it.
-    if (GLAD_GL_EXT_texture_filter_anisotropic || GLAD_GL_ARB_texture_filter_anisotropic) {
-      GLfloat most = 1;
-      glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &most);
-      glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, most < 16 ? most : 16);
+    if (slot == 2) {
+      // Unfiltered panorama and cutouts are read with texelFetch.
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    } else {
+      // The shader adds a texel's difference from the texture's mean color.
+      double sum[3] = {};
+      for (int i = 0; i < width * height; i++)
+        for (int c = 0; c < 3; c++) sum[c] += rgba[i * 4 + c];
+      for (int c = 0; c < 3; c++) sArenaMeans[slot][c] = (float)(sum[c] / (255.0 * width * height));
+      glGenerateMipmap(GL_TEXTURE_2D);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+      // The ground is seen at a shallow angle, where plain mipmaps blur it.
+      if (GLAD_GL_EXT_texture_filter_anisotropic || GLAD_GL_ARB_texture_filter_anisotropic) {
+        GLfloat most = 1;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &most);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, most < 16 ? most : 16);
+      }
     }
   } else {
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -582,7 +588,8 @@ void SIM_SetArena(const SIMArena *arena) {
   G3SIM_BeginArenaGround(sFieldWorldFromClip, sFieldWorldOffset);
   glProgramUniform4fv(program, glGetUniformLocation(program, "arena"), 8, &values[0][0]);
   glProgramUniform2fv(program, glGetUniformLocation(program, "arenaDepth"), 1, arena->depth);
-  glProgramUniform3fv(program, glGetUniformLocation(program, "arenaMean"), SIM_ARENA_TEXTURES, &sArenaMeans[0][0]);
+  glProgramUniform3fv(program, glGetUniformLocation(program, "arenaScenery"), 1, arena->scenery);
+  glProgramUniform3fv(program, glGetUniformLocation(program, "arenaMean"), 2, &sArenaMeans[0][0]);
   float shadows[SIM_ARENA_SHADOWS * 2][4] = {};
   int shadowCount = arena->shadowCount < 0 ? 0 : arena->shadowCount > SIM_ARENA_SHADOWS ? SIM_ARENA_SHADOWS : arena->shadowCount;
   for (int i = 0; i < shadowCount; i++) {
