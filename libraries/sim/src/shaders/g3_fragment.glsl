@@ -417,6 +417,149 @@ vec3 BeachFloor(vec2 p, float reach, float time, float band)
     return sea;
 }
 
+// The indoor wall is closer than the outdoor sky drum. Trace the same
+// cylinder above and below the floor so arches meet their reflections
+// even while the battle camera moves.
+vec2 RoomWallCoord(vec3 ray, float radius)
+{
+    float along = dot(cameraWorld.xz, ray.xz);
+    float distanceToWall = sqrt(max(0.0, along * along + radius * radius - dot(cameraWorld.xz, cameraWorld.xz))) - along;
+    vec3 hit = cameraWorld + ray * distanceToWall;
+    return vec2((atan(hit.x, -hit.z) + 0.37) * (3072.0 / 6.2831853), hit.y * 15.75);
+}
+
+vec3 RoomWall(vec2 p, int scene, float time)
+{
+    ivec2 at = ivec2(int(floor(p.x + 3072.0)) % 3072, clamp(p.y, 0.0, 127.0));
+    vec3 color = texelFetch(arenaTexture2, at, 0).rgb;
+    // The light from the windows falls off in the recesses beside each pillar.
+    float bay = abs(mod(p.x + 64.0, 128.0) - 64.0);
+    float side = smoothstep(30.0, 49.0, bay) * (1.0 - smoothstep(49.0, 59.0, bay));
+    color *= (1.0 - 0.26 * side) * (0.72 + 0.28 * smoothstep(0.0, 37.0, p.y));
+    float tick = floor(time * 8.0) / 8.0;
+    if (scene == 12 && color.b > 0.88 && color.r > 0.85) {
+        color *= 0.85 + 0.15 * sin(3.0 * tick + floor(p.x));
+    } else if (scene == 14 && abs(mod(p.x + 384.0, 768.0) - 384.0) > 64.0) {
+        float lamp = bay - 36.0;
+        float glow = 1.0 - smoothstep(5.0, 30.0, length(vec2(lamp, p.y - 69.0)));
+        color += vec3(0.24, 0.11, 0.03) * glow * (0.8 + 0.2 * sin(tick * 4.0 + p.x * 0.06));
+    } else if (scene == 15 && color.g > 0.78) {
+        float scan = fract(p.y / 96.0 - tick * 0.45);
+        color += vec3(0.4, 0.16, 0.05) * smoothstep(0.76, 1.0, scan);
+    }
+    return color;
+}
+
+float RoomLine(float d, float halfWidth)
+{
+    float aa = max(fwidth(d) * 0.55, 0.001);
+    return 1.0 - smoothstep(halfWidth - aa, halfWidth + aa, abs(d));
+}
+
+vec3 RoomFloor(vec2 p, int scene)
+{
+    // Local axes line up with the main entrance, including its carpet.
+    p = mat2(0.93233, 0.36162, -0.36162, 0.93233) * p;
+    float r = length(p);
+    vec2 grid = p / 3.8;
+    if (scene == 13) grid = vec2(p.x + p.y, p.x - p.y) / 5.2;
+    if (scene == 14) {
+        grid = p / vec2(7.5, 1.3);
+        grid.x += mod(floor(grid.y), 2.0) * 0.5;
+    }
+    vec2 edge = abs(fract(grid) - 0.5);
+    float joint = max(edge.x, edge.y);
+    float stone = float(HashCell(ivec2(floor(grid))) & 255u) / 255.0;
+    float seam = RoomLine(0.5 - joint, 0.006);
+    float ring = RoomLine(r - 12.0, 0.10) + RoomLine(r - 12.55, 0.032);
+    vec3 brass = vec3(0.95, 0.68, 0.31);
+    vec3 c;
+    if (scene == 12) {
+        c = mix(vec3(0.23, 0.16, 0.43), vec3(0.47, 0.28, 0.69), 1.0 - smoothstep(2.0, 22.0, r));
+        // A brass orrery inlaid with four-pointed stars.
+        float orbit = RoomLine(r - 8.0, 0.045) + RoomLine(r - 8.28, 0.03);
+        float spoke = sin(atan(p.y, p.x) * 8.0);
+        float star = abs(r - 12.0) + abs(spoke) * 2.0;
+        c = mix(c, brass, clamp(0.65 * ring + orbit * 0.48 + 1.0 - smoothstep(0.68, 0.82, star), 0.0, 1.0));
+    } else if (scene == 13) {
+        float check = mod(floor(grid.x) + floor(grid.y), 2.0);
+        c = mix(vec3(0.43, 0.29, 0.20), vec3(0.51, 0.36, 0.22), check);
+        float corner = edge.x + edge.y;
+        c = mix(c, brass, 0.6 * RoomLine(joint - 0.455, 0.008) + 0.75 * smoothstep(0.83, 0.87, corner));
+        c = mix(c, vec3(0.09, 0.26, 0.27), smoothstep(0.88, 0.94, corner));
+        c = mix(c, brass, 0.8 * ring);
+    } else if (scene == 14) {
+        c = mix(vec3(0.32, 0.105, 0.16), vec3(0.58, 0.21, 0.17), stone * 0.6 + 0.32);
+        float grain = ValueNoise(p * vec2(0.6, 8.0), 2.0);
+        c += vec3(0.08, 0.045, 0.02) * (grain - 0.5);
+        c *= 1.0 - 0.43 * RoomLine(r - 12.25, 0.55);
+        c = mix(c, brass, 0.65 * ring);
+    } else if (scene == 15) {
+        c = vec3(0.28, 0.31, 0.37) + 0.045 * stone;
+        c *= 1.0 - 0.38 * RoomLine(joint - 0.48, 0.019);
+        float octagon = max(max(abs(p.x), abs(p.y)), dot(abs(p), vec2(0.707107)));
+        float rail = RoomLine(octagon - 11.6, 0.28);
+        c *= 1.0 - 0.65 * rail;
+        c += vec3(0.08, 0.65, 0.85) * RoomLine(octagon - 11.6, 0.095);
+        c += vec3(0.02, 0.11, 0.16) * (1.0 - smoothstep(0.0, 0.64, abs(octagon - 11.6)));
+        c += vec3(0.12, 0.18, 0.21) * smoothstep(0.42, 0.46, min(edge.x, edge.y));
+    } else {
+        c = mix(vec3(0.65, 0.67, 0.77), vec3(0.85, 0.84, 0.86), 1.0 - smoothstep(2.0, 24.0, r));
+        c = mix(c, vec3(0.26, 0.29, 0.45), smoothstep(0.88, 0.93, edge.x + edge.y));
+        float runner = abs(p.x);
+        vec3 carpet = mix(vec3(0.50, 0.10, 0.21), vec3(0.76, 0.21, 0.30), smoothstep(0.0, 1.8, runner));
+        carpet = mix(carpet, brass, RoomLine(runner - 1.74, 0.075) + RoomLine(runner - 1.49, 0.023));
+        c = mix(c, carpet, (1.0 - smoothstep(1.95, 2.05, runner)) * smoothstep(11.9, 12.1, r));
+        c = mix(c, vec3(0.23, 0.29, 0.47), 0.82 * RoomLine(r - 12.25, 0.32));
+        c = mix(c, brass, 0.95 * ring);
+    }
+    float visible = 1.0 - smoothstep(0.07, 0.24, fwidth(joint));
+    c *= 1.0 + (stone - 0.5) * 0.08 - 0.20 * seam * visible;
+    // Broad pools of light, with longer streaks cast by the windows.
+    float light = 1.0 - smoothstep(6.0, 25.0, r);
+    if (scene == 13 || scene == 46) {
+        float beam = sin(p.x * 0.90 + p.y * 0.38);
+        c += vec3(0.13, 0.096, 0.043) * smoothstep(0.1, 0.9, beam) * smoothstep(1.0, 15.0, r);
+    }
+    return c * (0.81 + light * 0.21 - 0.29 * smoothstep(23.0, 31.0, r));
+}
+
+vec3 RoomSurface(vec3 world, int scene, float time)
+{
+    vec3 ray = world - cameraWorld;
+    ray /= max(length(ray.xz), 0.0001);
+    float eyeRadius = length(cameraWorld.xz);
+    vec2 uv = RoomWallCoord(ray, max(31.0, eyeRadius + 1.0));
+    vec3 color;
+    if (uv.y >= 0.0) {
+        color = RoomWall(uv, scene, time);
+    } else {
+        color = RoomFloor(world.xz, scene);
+        float strength = arena[7].x * (1.0 - smoothstep(0.0, 185.0, -uv.y));
+        if (strength > 0.0) {
+            uv.y = -uv.y;
+            vec2 blur = vec2(1.0, 2.0) + uv.y * vec2(0.038, 0.075);
+            vec3 light = RoomWall(uv, scene, time) * 0.4;
+            light += (RoomWall(uv - blur, scene, time) + RoomWall(uv + blur, scene, time)) * 0.3;
+            color = mix(color, light, strength * 0.72);
+        }
+    }
+
+    // A second, open ring holds a pair of pedestals in each wing. Read
+    // cutout zero upside down below the floor for a matching reflection.
+    vec2 fixture = RoomWallCoord(ray, max(24.0, eyeRadius + 1.0));
+    float size = scene == 14 ? 3.5 : 4.2;
+    float arc = abs(mod(fixture.x + 384.0, 768.0) - 384.0) - 221.0;
+    vec2 st = vec2(arc * (24.0 * 6.2831853 / 3072.0), fixture.y / 15.75) / size;
+    if (abs(st.x) < 0.5 && abs(st.y) < 1.0) {
+        ivec2 at = ivec2(vec2(st.x + 0.5, abs(st.y)) * 64.0) + ivec2(0, 128);
+        vec4 object = texelFetch(arenaTexture2, at, 0);
+        float opacity = st.y >= 0.0 ? 1.0 : arena[7].x * (1.0 + st.y);
+        color = mix(color, object.rgb, object.a * opacity);
+    }
+    return color;
+}
+
 void main()
 {
     // Evaluate a common plane at the pixel position so coplanar triangles
@@ -532,10 +675,21 @@ void main()
         bool meadow = skyKind == 4;
         int scene = int(arenaScenery.x);
         bool town = scene == 2 || scene == 3;
+        bool room = (scene >= 12 && scene <= 15) || scene == 46;
         bool clouds = skyKind == 1 || skyKind == 3 || meadow;
         vec3 c = texel.rgb;
         float alpha = 1.0;
-        if (fieldEffectMode == 30) {
+        if (room && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
+            c = RoomSurface(world, scene, time);
+            tint = vec3(1.0);
+            if (fieldEffectMode == 30) {
+                float radius = length(world.xz);
+                float court = 1.0 - smoothstep(16.0, 30.0, radius);
+                vec3 marble = ArenaDetail(arenaTexture0, arenaMean[0], world.xz, arena[1].y);
+                c += marble * arena[1].z * court;
+                c *= 0.74 + 0.26 * smoothstep(0.98, 1.22, ArenaPlatformReach(world.xz));
+            }
+        } else if (fieldEffectMode == 30) {
             // The ground: its own colors, with the detail texture's texels
             // (as differences from their mean) on top, less of them on dark
             // ground and none towards the horizon's haze.
@@ -754,6 +908,18 @@ void main()
                 sand += vec3(0.12, 0.14, 0.11) * step(0.79, rim) * (0.65 + ripple);
                 sand *= mix(1.0, 0.72, smoothstep(0.86, 0.96, rim));
                 c = sand * min(1.0, max(c.r, c.g) * 1.65) * (1.0 + ripple * 0.10);
+            } else if (room) {
+                float r = ArenaPlatformReach(world.xz);
+                vec3 face = scene == 12 ? vec3(0.76, 0.49, 0.92) : scene == 13 ? vec3(0.98, 0.80, 0.46)
+                    : scene == 14 ? vec3(0.91, 0.39, 0.28) : scene == 15 ? vec3(0.45, 0.68, 0.85)
+                    : vec3(0.95, 0.91, 0.84);
+                vec3 rim = scene == 15 ? vec3(0.35, 0.88, 1.0) : vec3(1.0, 0.78, 0.38);
+                if (scene == 46)
+                    rim = world.z < 0.0 ? vec3(0.32, 0.61, 0.94) : vec3(0.94, 0.25, 0.33);
+                vec3 dais = mix(face * 1.14, face * 0.35, smoothstep(0.28, 1.0, r));
+                dais = mix(dais, rim, RoomLine(r - 0.84, 0.023) + 0.6 * RoomLine(r - 0.72, 0.009));
+                c = mix(c, dais, 0.90 * (1.0 - arenaScenery.y));
+                tint = mix(tint, vec3(1.0), 0.6 * (1.0 - arenaScenery.y));
             } else if (scene == 19) {
                 // Pick up the snowfield's cool shadows and the pink horizon on packed snow.
                 float level = ArenaLuma(c);
