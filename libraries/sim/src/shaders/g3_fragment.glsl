@@ -396,6 +396,27 @@ bool StumpDisc(vec4 c)
     return c.a > 0.0 && c.r < max(c.g, c.b) - 0.02;
 }
 
+// Low tide leaves a darker band of sand between the foam and the palms.
+// Quantize the wave clock like the pixel sea and draw broad, broken crests.
+vec3 BeachFloor(vec2 p, float reach, float time, float band)
+{
+    vec3 sand = mix(vec3(0.94, 0.72, 0.42), vec3(1.0, 0.91, 0.68), band);
+    if (reach < 0.39) return sand;
+    float t = floor(time * 8.0) / 8.0;
+    float along = atan(p.x, -p.y);
+    float shore = reach - 0.55 + 0.035 * sin(11.0 * along) + 0.016 * cos(29.0 * along);
+    float water = shore + 0.038 * sin(1.6 * t + 3.0 * along) + 0.009 * sin(46.0 * along - t);
+    if (water < 0.0)
+        return mix(sand, vec3(0.83, 0.69, 0.53), smoothstep(-0.09, -0.035, shore));
+    float depth = floor(smoothstep(0.0, 0.44, water) * 7.0) / 7.0;
+    vec3 sea = mix(vec3(0.44, 0.91, 0.84), vec3(0.12, 0.75, 0.79), depth);
+    float crest = fract(water * 7.0 + t * 0.20);
+    float glint = sin(73.0 * along + 3.0 * t) + sin(39.0 * along - 2.0 * t);
+    if (water < 0.025 || (crest < 0.14 && glint > 0.3))
+        return vec3(0.94, 1.0, 0.95);
+    return sea;
+}
+
 void main()
 {
     // Evaluate a common plane at the pixel position so coplanar triangles
@@ -540,6 +561,17 @@ void main()
                     floorColor += vec3(0.14, 0.10, 0.055) * (1.0 - keep);
                 } else if (scene == 6) {
                     floorColor = mix(vec3(0.14, 0.35, 0.27), vec3(0.63, 0.78, 0.31), band);
+                } else if (scene == 9) {
+                    float ripple = p.y * 1.8 + sin(p.x * 0.64 + p.y * 0.4) + variation * 4.0;
+                    float crest = smoothstep(0.75, 1.0, sin(ripple)) * keep;
+                    floorColor = mix(vec3(0.93, 0.59, 0.30), vec3(1.0, 0.84, 0.55), band);
+                    floorColor += vec3(0.04, 0.055, 0.035) * crest;
+                } else if (scene == 10) {
+                    floorColor = BeachFloor(p, reach, time, band);
+                } else if (scene == 19) {
+                    float drift = ValueNoise(p * vec2(0.46, 1.2), 3.4);
+                    float snow = floor((drift * 0.6 + variation * 0.4) * 6.0) / 6.0;
+                    floorColor = mix(vec3(0.61, 0.75, 0.91), vec3(1.0, 1.0, 1.0), snow);
                 } else if (scene == 7 || scene == 16) {
                     floorColor = scene == 7 ? vec3(0.67, 0.56, 0.49) : vec3(0.82, 0.55, 0.36);
                     floorColor += (band - 0.4) * 0.24;
@@ -569,6 +601,8 @@ void main()
                     float shade = float(HashCell(ivec2(floor(cell))) & 255u) / 255.0 - 0.5;
                     detail += shade * 0.05 - line * 0.16 * (1.0 - smoothstep(0.01, 0.06, width));
                 }
+                if (scene == 10)
+                    detail *= 1.0 - smoothstep(0.4, 0.49, reach);
                 c = max(c + detail * arena[1].z * keep * ArenaDetailWeight(c), vec3(0.0));
             } else if (kind == 3 && pixel) {
                 c = ArenaPixelSea(c, world.xz, reach, time);
@@ -644,7 +678,7 @@ void main()
                     * min(arena[7].x * 3.0, 1.0);
             }
             // Clouds drift their shadows over open ground.
-            if (clouds && !(pixel && kind == 3)) {
+            if (clouds && !(pixel && kind == 3) && scene != 10) {
                 float shadow = ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
                 c *= 1.0 - 0.20 * shadow * keep;
             }
@@ -675,7 +709,7 @@ void main()
             if (scene != 0) {
                 // A full turn of the sky drum, with the ground at row zero.
                 float u = fract(atan(world.x, -world.z) / 6.2831853 + 0.5);
-                float density = town || scene == 16 ? 7.3 : scene == 7 ? 6.7 : 5.7;
+                float density = town || scene == 9 || scene == 16 ? 7.3 : scene == 7 ? 6.7 : 5.7;
                 ivec2 at = ivec2(u * 3072.0, clamp(world.y * density, 0.0, 127.0));
                 vec3 panorama = texelFetch(arenaTexture2, at, 0).rgb;
                 if (scene == 37) panorama = mix(panorama, vec3(0.68, 0.93, 1.0), 0.45);
@@ -720,6 +754,11 @@ void main()
                 sand += vec3(0.12, 0.14, 0.11) * step(0.79, rim) * (0.65 + ripple);
                 sand *= mix(1.0, 0.72, smoothstep(0.86, 0.96, rim));
                 c = sand * min(1.0, max(c.r, c.g) * 1.65) * (1.0 + ripple * 0.10);
+            } else if (scene == 19) {
+                // Pick up the snowfield's cool shadows and the pink horizon on packed snow.
+                float level = ArenaLuma(c);
+                vec3 ice = mix(vec3(0.24, 0.39, 0.61), vec3(1.0, 0.95, 0.99), level);
+                c = mix(c, ice, 0.86 * (1.0 - arenaScenery.y));
             } else if (scene == 4 || scene == 5) {
                 // Pick up the local crystal light on the ledge, preserving its sculpted relief.
                 vec3 light = scene == 4 ? vec3(0.69, 0.93, 1.20) : vec3(1.25, 0.81, 0.46);
@@ -750,8 +789,8 @@ void main()
             ivec2 at = ivec2(int(floor(fragTexCoord.x)) * 64, 128) + ivec2(fract(fragTexCoord) * 64.0);
             vec4 cutout = texelFetch(arenaTexture2, at, 0);
             if (cutout.a < 0.5) discard;
-            // The dark caves use unlit ground materials. Crystals give off their own light.
-            if (scene == 4 || scene == 5 || scene == 37) {
+            // Caves and snow use unlit ground materials, which would turn these cards black.
+            if (scene == 4 || scene == 5 || scene == 19 || scene == 37) {
                 tint = vec3(1.0);
                 if (scene == 37) cutout.rgb = mix(cutout.rgb, vec3(0.75, 0.96, 1.0), 0.47);
             }
