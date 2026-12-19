@@ -284,7 +284,7 @@ vec3 ArenaPixelHaze(vec3 c)
 // on a coarse grid fixed to the sky cylinder, including around its seam.
 vec3 ArenaPixelSky(vec3 sky, vec3 world, float height, float time)
 {
-    vec3 c = ArenaPixelHaze(sky);
+    vec3 c = sky;
     if (height <= 0.0)
         return c;
     float angle = atan(world.x, -world.z) / 6.2831853;
@@ -314,6 +314,39 @@ vec3 ArenaPixelSky(vec3 sky, vec3 world, float height, float time)
     if (cloud > 0.0)
         c = mix(c, ArenaSkyLight(), cloud);
     return c;
+}
+
+// Wrap both ridges on the same pixel grid as the clouds. Low, distant
+// hills share the sky light. A darker, scalloped treeline sits in front.
+vec3 MeadowSky(vec3 world, float time)
+{
+    vec3 light = ArenaSkyLight();
+    float y = floor(max(world.y, 0.0) * 2.8);
+    float angle = floor(atan(world.x, -world.z) * 1536.0 / 6.2831853) * (6.2831853 / 1536.0);
+    float ridge = 9.0 + 3.2 * sin(angle * 13.0) + 1.8 * cos(angle * 29.0) + sin(angle * 6.0);
+    float hill = 5.0 + 1.8 * sin(angle * 18.0 + 0.5) + cos(angle * 31.0);
+    float trees = 1.5 + 2.0 * sin(angle * 15.0 - 1.0) + 1.4 * abs(sin(angle * 113.0));
+    if (y < trees)
+        return light * mix(vec3(0.26, 0.57, 0.51), vec3(0.39, 0.68, 0.54), step(trees - 1.0, y));
+    if (y < hill)
+        return light * mix(vec3(0.49, 0.74, 0.65), vec3(0.38, 0.67, 0.63), smoothstep(0.0, 7.0, y));
+    if (y < ridge)
+        return light * mix(vec3(0.69, 0.83, 0.83), vec3(0.47, 0.63, 0.80), smoothstep(3.0, 14.0, y));
+    float high = smoothstep(2.0, 33.0, world.y * 2.8);
+    vec3 sky = mix(vec3(0.99, 0.92, 0.82), vec3(0.43, 0.78, 0.95), smoothstep(0.09, 0.54, high));
+    sky = mix(sky, vec3(0.25, 0.51, 0.85), smoothstep(0.48, 1.0, high));
+    return ArenaPixelSky(sky * light, world, world.y - 2.4, time);
+}
+
+// The field, grass cards and clearings share a cool shaded green and a
+// warmer, sunlit midtone. The original ground's first row carries its fade.
+vec3 MeadowTurf(vec2 p)
+{
+    float distance = length(p);
+    float patchTone = ValueNoise(p, 5.0) * 0.68 + ValueNoise(p, 1.4) * 0.32;
+    vec3 green = mix(vec3(0.10, 0.50, 0.41), vec3(0.55, 0.76, 0.35), patchTone);
+    green = mix(green, vec3(0.60, 0.79, 0.43), 0.68 * smoothstep(9.0, 38.0, distance));
+    return mix(green, vec3(0.43, 0.70, 0.51), smoothstep(36.0, 80.0, distance));
 }
 
 // Layer flat cool bands over the water palette. Short dashes move on
@@ -473,7 +506,8 @@ void main()
         vec3 tint = polygonMode == 0 ? fragInColor.rgb : vec3(1.0);
         bool pixel = arena[2].w > 0.5;
         int skyKind = int(arena[2].x + 0.5);
-        bool clouds = skyKind == 1 || skyKind == 3;
+        bool meadow = skyKind == 4;
+        bool clouds = skyKind == 1 || skyKind == 3 || meadow;
         vec3 c = texel.rgb;
         float alpha = 1.0;
         if (fieldEffectMode == 30) {
@@ -481,11 +515,15 @@ void main()
             // (as differences from their mean) on top, less of them on dark
             // ground and none towards the horizon's haze.
             int kind = int(arena[1].x + 0.5);
-            c = fieldEffectPhase < 0.5 ? ArenaGradient(fragTexCoord.y) : ArenaSmoothTexel(fragTexCoord).rgb;
             float reach = length(world.xz) / max(arena[1].w, 1.0);
             float keep = 1.0 - smoothstep(0.40, 0.92, reach);
-            if (pixel && (clouds || skyKind == 2) && kind != 3)
-                c = mix(c, ArenaPixelHaze(c), smoothstep(0.40, 0.85, reach));
+            if (meadow)
+                c = MeadowTurf(world.xz) * ArenaRow(0);
+            else {
+                c = fieldEffectPhase < 0.5 ? ArenaGradient(fragTexCoord.y) : ArenaSmoothTexel(fragTexCoord).rgb;
+                if (pixel && (clouds || skyKind == 2) && kind != 3)
+                    c = mix(c, ArenaPixelHaze(c), smoothstep(0.40, 0.85, reach));
+            }
             if (kind == 1 || kind == 2) {
                 vec3 detail = ArenaDetail(arenaTexture0, arenaMean[0], world.xz, arena[1].y);
                 if (kind == 2) {
@@ -598,10 +636,12 @@ void main()
             c = smoothTexel.rgb;
             alpha = smoothTexel.a;
             float height = world.y - arena[2].z;
-            if (pixel && clouds && fieldEffectPhase < 0.5) {
+            if (meadow && fieldEffectPhase < 0.5) {
+                c = MeadowSky(world, time);
+            } else if (pixel && clouds && fieldEffectPhase < 0.5) {
                 if (skyKind == 3)
                     c = ArenaGradient(fragTexCoord.y);
-                c = ArenaPixelSky(c, world, height, time);
+                c = ArenaPixelSky(ArenaPixelHaze(c), world, height, time);
             } else if (pixel && skyKind == 2) {
                 c = mix(c, ArenaPixelHaze(c), 0.62);
             } else if (clouds && fieldEffectPhase < 0.5 && height > 0.0) {
@@ -623,6 +663,22 @@ void main()
             vec4 smoothTexel = ArenaSmoothTexel(fragTexCoord);
             c = smoothTexel.rgb;
             alpha = smoothTexel.a;
+            // Phase 1 replaces the stock sand model's green border with
+            // packed ochre and a raised, irregular band of sunlit sand.
+            if (fieldEffectPhase > 0.5) {
+                float radius = ArenaPlatformReach(world.xz);
+                float ripple = ValueNoise(world.xz, 0.46) - 0.5;
+                float rim = radius + ripple * 0.095;
+                if (rim > 0.97)
+                    discard;
+                vec3 sand = mix(vec3(1.0, 0.88, 0.63), vec3(0.90, 0.64, 0.34), smoothstep(0.28, 0.84, rim));
+                sand += vec3(0.12, 0.14, 0.11) * step(0.79, rim) * (0.65 + ripple);
+                sand *= mix(1.0, 0.72, smoothstep(0.86, 0.96, rim));
+                c = sand * min(1.0, max(c.r, c.g) * 1.65) * (1.0 + ripple * 0.10);
+            } else if (meadow && arena[5].w > 0.0 && c.g > c.r) {
+                float rim = smoothstep(0.18, arena[5].w, ArenaPlatformReach(world.xz));
+                c = mix(vec3(0.75, 0.86, 0.45), vec3(0.38, 0.69, 0.39), rim) * min(1.0, c.g * 1.4);
+            }
             if (arena[5].x > 0.5) {
                 vec3 detail = ArenaDetail(arenaTexture1, arenaMean[1], world.xz, arena[5].y);
                 c = max(c + detail * arena[5].z * ArenaDetailWeight(c), vec3(0.0));
@@ -649,7 +705,6 @@ void main()
             float seed = floor(fragTexCoord.x);
             float across = fract(fragTexCoord.x);
             float up = fract(fragTexCoord.y);
-            vec3 ground = ArenaRow(int(floor(fragTexCoord.y)) + 32);
             float sway = ArenaSway(world.xz);
             float soft = max(fwidth(fragTexCoord.x), 0.0005);
             // A tuft: blades that stand close at their feet and fan out,
@@ -675,24 +730,46 @@ void main()
                     side = x / halfWidth;
                 }
             }
-            if (front > 1.5)
+            // A few tufts carry a small blossom, on the same swaying
+            // card as the blades. Use the seed so it survives camera pans.
+            uint flower = HashCell(ivec2(int(seed), 15));
+            bool bloom = false;
+            if (meadow && (flower & 7u) == 0u && soft < 0.075) {
+                vec2 petal = abs(vec2(across - 0.51, up - 0.74) * vec2(23.0, 7.0));
+                bloom = max(petal.x, petal.y) < 0.94 && min(petal.x, petal.y) < 0.46;
+            }
+            if (front > 1.5 && !bloom)
                 discard;
-            // Dark where the blades stand together, the ground's color up
-            // the blade and lighter towards its tip, as far as the ground is
-            // lit. One half of a blade is lighter than the other, and blades
-            // and tufts each differ a little, some yellower, some bluer.
-            float lightness = min(ArenaLuma(ground) * 2.5, 1.0);
-            // Richer rather than paler than the ground: a bright ground's
-            // color only washes out when it is made lighter.
-            vec3 rich = max(mix(vec3(ArenaLuma(ground)), ground, 1.30), vec3(0.0));
-            vec3 tip = mix(rich * 1.20 + 0.02 * lightness, arena[6].rgb * lightness, arena[6].w);
-            c = mix(rich * 0.45, rich * 0.95, smoothstep(0.0, 0.45, height));
-            c = mix(c, tip, smoothstep(0.30, 1.0, height));
             float tuft = float(HashCell(ivec2(int(seed), 91)) & 255u) / 255.0;
-            c *= mix(vec3(1.07, 1.0, 0.84), vec3(0.93, 1.0, 1.05), tone * 0.6 + tuft * 0.4);
-            c *= (1.0 - 0.13 * clamp(side, -1.0, 1.0)) * (0.80 + 0.28 * front);
-            // Bent blades catch more light.
-            c *= 1.0 + 0.30 * sway * height;
+            if (meadow) {
+                vec3 turf = MeadowTurf(world.xz);
+                vec3 root = turf * vec3(0.48, 0.72, 0.93);
+                vec3 leaf = turf + vec3(0.06, 0.09, 0.01) * tone;
+                vec3 sun = vec3(0.76, 0.86, 0.38);
+                c = mix(root, leaf, smoothstep(0.0, 0.42, height));
+                c = mix(c, sun, smoothstep(0.42, 1.0, height) * (0.50 + tuft * 0.34));
+                c *= (1.0 - 0.075 * side) * (0.90 + front * 0.15);
+                if (bloom)
+                    c = (flower & 16u) == 0u ? vec3(1.0, 0.73, 0.38) : vec3(1.0, 0.98, 0.83);
+                c *= ArenaRow(0);
+            } else {
+                vec3 ground = ArenaRow(int(floor(fragTexCoord.y)) + 32);
+                // Dark where the blades stand together, the ground's color up
+                // the blade and lighter towards its tip, as far as the ground is
+                // lit. One half of a blade is lighter than the other, and blades
+                // and tufts each differ a little, some yellower, some bluer.
+                float lightness = min(ArenaLuma(ground) * 2.5, 1.0);
+                // Richer rather than paler than the ground: a bright ground's
+                // color only washes out when it is made lighter.
+                vec3 rich = max(mix(vec3(ArenaLuma(ground)), ground, 1.30), vec3(0.0));
+                vec3 tip = mix(rich * 1.20 + 0.02 * lightness, arena[6].rgb * lightness, arena[6].w);
+                c = mix(rich * 0.45, rich * 0.95, smoothstep(0.0, 0.45, height));
+                c = mix(c, tip, smoothstep(0.30, 1.0, height));
+                c *= mix(vec3(1.07, 1.0, 0.84), vec3(0.93, 1.0, 1.05), tone * 0.6 + tuft * 0.4);
+                c *= (1.0 - 0.13 * clamp(side, -1.0, 1.0)) * (0.80 + 0.28 * front);
+                // Bent blades catch more light.
+                c *= 1.0 + 0.30 * sway * height;
+            }
             if (clouds)
                 c *= 1.0 - 0.20 * ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
         }

@@ -139,6 +139,7 @@ enum {
     SIM_ARENA_SKY_CLOUDS, // with drifting clouds, and their shadows on the ground
     SIM_ARENA_SKY_HAZE, // cool a bright sky in pixel scenery, without clouds
     SIM_ARENA_SKY_BANDED, // pixel clouds on a sky averaged across each row
+    SIM_ARENA_SKY_MEADOW, // rolling hills and a shared meadow palette
 };
 typedef struct SIMArena {
     float time; // seconds; animates wind, clouds and water
