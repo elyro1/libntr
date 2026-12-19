@@ -560,31 +560,6 @@ vec3 RoomSurface(vec3 world, int scene, float time)
     return color;
 }
 
-// Map both halves of the star field with one direction, including the
-// space beneath the platforms. The horizon is row 245. Only stars
-// have a phase in alpha.
-vec3 StarrySky(vec3 ray, float time)
-{
-    vec2 size = vec2(textureSize(arenaTexture2, 0));
-    vec2 angle = vec2(atan(ray.x, -ray.z), atan(ray.y, length(ray.xz)));
-    vec2 p = angle * (size.x / 6.2831853) + vec2(size.x * 0.5, 245.0);
-    p = floor(vec2(mod(p.x, size.x), clamp(p.y, 0.0, size.y - 1.0)));
-    vec4 sky = texelFetch(arenaTexture2, ivec2(p), 0);
-    if (sky.a < 1.0)
-        sky.rgb *= 0.78 + 0.28 * sin(time * 2.4 + sky.a * 6.2831853);
-
-    // A brief shooting star, with a different starting point each time.
-    float flight = mod(time, 6.0);
-    if (flight < 1.0) {
-        float origin = 1490.0 + 92.0 * sin(floor(time / 6.0) * 2.4);
-        float trail = mod(p.x - origin, 512.0) - 512.0 + flight * 124.0;
-        float offset = abs(p.y - 231.0 - (trail - flight * 124.0) * 0.43);
-        if (trail >= 0.0 && trail < 42.0 && offset < 0.85)
-            sky.rgb += vec3(0.8, 0.94, 1.0) * (1.0 - trail / 42.0) * sin(flight * 3.141593);
-    }
-    return sky.rgb;
-}
-
 // Broken pools of sunlight beneath the forest canopy. The floor and
 // leaves share the same pattern as the light moves through the clearing.
 float ForestLight(vec2 p, float time)
@@ -623,7 +598,10 @@ void main()
     float fogDepth = depth * 2.0 - 1.0;
     vec4 shadedColor;
     vec4 texel = vec4(1.0);
-    if( useTexture == 1 ) {
+    // Scenery cards carry their tile index in the floor UVs. Only the
+    // cutout atlas can mask them, even on a transparent scrolling floor.
+    bool arenaCard = fieldEffectMode == 33 && fieldEffectPhase > 0.5 && hasWorld && arenaScenery.x > 0.0;
+    if (useTexture == 1 && !arenaCard) {
         texel = texture(myTexture, fragTexCoord);
         shadedColor = polygonMode == 0 ? texel * fragInColor : texel;
         // Cast shadows blur past the sprite's outline; see mode 23.
@@ -713,8 +691,12 @@ void main()
         bool clouds = skyKind == 1 || skyKind == 3 || meadow;
         vec3 c = texel.rgb;
         float alpha = 1.0;
-        if (scene == 18 && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
-            c = StarrySky(world - cameraWorld, time);
+        if (scene == 18 && fieldEffectMode == 30) {
+            // Keep the model's scrolling texture coordinates and colored tracks.
+            float near = 1.0 - smoothstep(0.0, 0.8, length(world.xz) / arena[1].w);
+            vec3 night = mix(vec3(0.035, 0.051, 0.157), vec3(0.055, 0.082, 0.215), near);
+            c = night + texel.rgb * tint * 0.95;
+            alpha = texel.a;
             tint = vec3(1.0);
         } else if (room && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
             c = RoomSurface(world, scene, time);
@@ -904,7 +886,13 @@ void main()
                 float u = fract(atan(world.x, -world.z) / 6.2831853 + 0.5);
                 float density = town || scene == 9 || scene == 16 ? 7.3 : scene == 7 ? 6.7 : 5.7;
                 ivec2 at = ivec2(u * 3072.0, clamp(world.y * density, 0.0, 127.0));
-                vec3 panorama = texelFetch(arenaTexture2, at, 0).rgb;
+                vec4 sampleColor = texelFetch(arenaTexture2, at, 0);
+                vec3 panorama = sampleColor.rgb;
+                if (scene == 18) {
+                    tint = vec3(1.0);
+                    if (sampleColor.a < 1.0)
+                        panorama *= 0.78 + 0.28 * sin(time * 2.4 + sampleColor.a * 6.2831853);
+                }
                 if (scene == 37) panorama = mix(panorama, vec3(0.68, 0.93, 1.0), 0.45);
                 c = panorama;
                 alpha = 1.0;
@@ -1012,7 +1000,7 @@ void main()
                     discard;
                 c *= 1.0 - 0.22 * smoothstep(edge - 0.16, edge, d);
             }
-        } else if (scene != 0 && fieldEffectPhase > 0.5) {
+        } else if (arenaCard) {
             // The whole part of s selects a cutout above the panorama.
             ivec2 at = ivec2(int(floor(fragTexCoord.x)) * 64, 128) + ivec2(fract(fragTexCoord) * 64.0);
             vec4 cutout = texelFetch(arenaTexture2, at, 0);
@@ -1105,7 +1093,7 @@ void main()
         // The panorama, floor and cutouts have no model palette. Apply the move's
         // fade directly so the old sky and ground never bleed through.
         if (scene != 0 && arenaScenery.y > 0.0 && fieldEffectMode != 32
-            && (fieldEffectMode != 33 || fieldEffectPhase > 0.5)) {
+            && (fieldEffectMode != 33 || arenaCard)) {
             int target = int(arenaScenery.z);
             vec3 fade = vec3(target & 31, (target >> 5) & 31, (target >> 10) & 31) / 31.0;
             c = mix(c, fade, arenaScenery.y);

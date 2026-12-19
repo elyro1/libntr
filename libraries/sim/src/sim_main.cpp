@@ -583,7 +583,7 @@ void SIM_SetArena(const SIMArena *arena) {
     { arena->mirror[0], arena->mirror[1], arena->mirror[2], arena->mirror[3] },
   };
   // Without its texture a detail falls back to the model's colors.
-  if (!sArenaTextures[0] && values[1][0] != SIM_ARENA_GROUND_WATER) values[1][0] = SIM_ARENA_GROUND_PLAIN;
+  if (!sArenaTextures[0] && values[1][0] != static_cast<float>(SIM_ARENA_GROUND_WATER)) values[1][0] = SIM_ARENA_GROUND_PLAIN;
   if (!sArenaTextures[1]) values[5][0] = 0;
   G3SIM_BeginArenaGround(sFieldWorldFromClip, sFieldWorldOffset);
   glProgramUniform4fv(program, glGetUniformLocation(program, "arena"), 8, &values[0][0]);
