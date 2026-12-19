@@ -560,6 +560,40 @@ vec3 RoomSurface(vec3 world, int scene, float time)
     return color;
 }
 
+// Map both halves of the star field with one direction, including the
+// space beneath the platforms. The horizon is row 245. Only stars
+// have a phase in alpha.
+vec3 StarrySky(vec3 ray, float time)
+{
+    vec2 size = vec2(textureSize(arenaTexture2, 0));
+    vec2 angle = vec2(atan(ray.x, -ray.z), atan(ray.y, length(ray.xz)));
+    vec2 p = angle * (size.x / 6.2831853) + vec2(size.x * 0.5, 245.0);
+    p = floor(vec2(mod(p.x, size.x), clamp(p.y, 0.0, size.y - 1.0)));
+    vec4 sky = texelFetch(arenaTexture2, ivec2(p), 0);
+    if (sky.a < 1.0)
+        sky.rgb *= 0.78 + 0.28 * sin(time * 2.4 + sky.a * 6.2831853);
+
+    // A brief shooting star, with a different starting point each time.
+    float flight = mod(time, 6.0);
+    if (flight < 1.0) {
+        float origin = 1490.0 + 92.0 * sin(floor(time / 6.0) * 2.4);
+        float trail = mod(p.x - origin, 512.0) - 512.0 + flight * 124.0;
+        float offset = abs(p.y - 231.0 - (trail - flight * 124.0) * 0.43);
+        if (trail >= 0.0 && trail < 42.0 && offset < 0.85)
+            sky.rgb += vec3(0.8, 0.94, 1.0) * (1.0 - trail / 42.0) * sin(flight * 3.141593);
+    }
+    return sky.rgb;
+}
+
+// Broken pools of sunlight beneath the forest canopy. The floor and
+// leaves share the same pattern as the light moves through the clearing.
+float ForestLight(vec2 p, float time)
+{
+    p += vec2(sin(time * 0.51), cos(time * 0.73)) * 0.25;
+    float light = ValueNoise(p, 3.8) * 0.68 + ValueNoise(p, 0.87) * 0.32;
+    return floor(smoothstep(0.39, 0.76, light) * 4.0) * 0.25;
+}
+
 void main()
 {
     // Evaluate a common plane at the pixel position so coplanar triangles
@@ -679,7 +713,10 @@ void main()
         bool clouds = skyKind == 1 || skyKind == 3 || meadow;
         vec3 c = texel.rgb;
         float alpha = 1.0;
-        if (room && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
+        if (scene == 18 && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
+            c = StarrySky(world - cameraWorld, time);
+            tint = vec3(1.0);
+        } else if (room && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
             c = RoomSurface(world, scene, time);
             tint = vec3(1.0);
             if (fieldEffectMode == 30) {
@@ -714,7 +751,9 @@ void main()
                     floorColor += (stone - 0.5) * 0.10 - joint * 0.14 * (1.0 - smoothstep(0.06, 0.24, width.y));
                     floorColor += vec3(0.14, 0.10, 0.055) * (1.0 - keep);
                 } else if (scene == 6) {
-                    floorColor = mix(vec3(0.14, 0.35, 0.27), vec3(0.63, 0.78, 0.31), band);
+                    vec3 moss = mix(vec3(0.08, 0.28, 0.25), vec3(0.36, 0.59, 0.23), band);
+                    floorColor = moss + vec3(0.36, 0.29, 0.075) * ForestLight(p, time);
+                    floorColor = mix(vec3(0.22, 0.44, 0.28), floorColor, keep);
                 } else if (scene == 9) {
                     float ripple = p.y * 1.8 + sin(p.x * 0.64 + p.y * 0.4) + variation * 4.0;
                     float crest = smoothstep(0.75, 1.0, sin(ripple)) * keep;
@@ -908,6 +947,24 @@ void main()
                 sand += vec3(0.12, 0.14, 0.11) * step(0.79, rim) * (0.65 + ripple);
                 sand *= mix(1.0, 0.72, smoothstep(0.86, 0.96, rim));
                 c = sand * min(1.0, max(c.r, c.g) * 1.65) * (1.0 + ripple * 0.10);
+            } else if (scene == 18) {
+                float r = ArenaPlatformReach(world.xz);
+                vec3 glass = mix(vec3(0.67, 0.86, 1.0), vec3(0.28, 0.25, 0.67), smoothstep(0.16, 0.91, r));
+                glass *= 1.0 - 0.55 * smoothstep(0.82, 0.98, r);
+                glass += vec3(0.19, 0.47, 0.63) * RoomLine(r - 0.73, 0.014);
+                glass = mix(glass, vec3(1.0, 0.78, 0.39), RoomLine(r - 0.88, 0.026));
+                glass += vec3(0.28, 0.29, 0.48) * RoomLine(r - 0.94, 0.012);
+                // Gilt four-point stars at regular intervals on the glass.
+                vec2 delta = world.xz - arena[3].xy;
+                vec2 other = world.xz - arena[4].xy;
+                if (arena[3].w < 0.5 || (arena[4].w > 0.5 && length(other) < length(delta)))
+                    delta = other;
+                float angle = dot(delta, delta) > 0.0 ? atan(delta.y, delta.x) : 0.0;
+                float sector = abs(fract(angle * (12.0 / 6.2831853) + 0.5) - 0.5);
+                float point = sqrt(abs(r - 0.80) * 9.0) + sqrt(sector * 5.0);
+                glass = mix(glass, vec3(1.0, 0.89, 0.58), 1.0 - smoothstep(0.90, 1.12, point));
+                c = mix(glass, c, arenaScenery.y);
+                tint = vec3(1.0);
             } else if (room) {
                 float r = ArenaPlatformReach(world.xz);
                 vec3 face = scene == 12 ? vec3(0.76, 0.49, 0.92) : scene == 13 ? vec3(0.98, 0.80, 0.46)
@@ -929,7 +986,12 @@ void main()
                 // Pick up the local crystal light on the ledge, preserving its sculpted relief.
                 vec3 light = scene == 4 ? vec3(0.69, 0.93, 1.20) : vec3(1.25, 0.81, 0.46);
                 c = mix(c, light * ArenaLuma(c), 0.85 * (1.0 - arenaScenery.y));
-            } else if ((meadow || scene == 6) && arena[5].w > 0.0 && c.g > c.r) {
+            } else if (scene == 6 && arena[5].w > 0.0) {
+                float rim = ArenaPlatformReach(world.xz) + 0.12 * (ValueNoise(world.xz, 0.6) - 0.5);
+                vec3 clearing = mix(vec3(0.83, 0.85, 0.45), vec3(0.27, 0.57, 0.25), smoothstep(0.22, 0.78, rim));
+                clearing += vec3(0.12, 0.09, 0.02) * ForestLight(world.xz, time);
+                c = mix(clearing, c, arenaScenery.y);
+            } else if (meadow && arena[5].w > 0.0 && c.g > c.r) {
                 float rim = smoothstep(0.18, arena[5].w, ArenaPlatformReach(world.xz));
                 c = mix(vec3(0.75, 0.86, 0.45), vec3(0.38, 0.69, 0.39), rim) * min(1.0, c.g * 1.4);
             }
@@ -961,6 +1023,8 @@ void main()
                 if (scene == 37) cutout.rgb = mix(cutout.rgb, vec3(0.75, 0.96, 1.0), 0.47);
             }
             c = cutout.rgb;
+            if (scene == 6 && fragTexCoord.x >= 8.0)
+                c *= vec3(0.77, 0.85, 0.84) + vec3(0.40, 0.28, 0.15) * ForestLight(world.xz, time);
         } else {
             // A card of grass blades standing on the ground. The texture
             // coordinates carry, in s, the card's seed (whole part) and the
