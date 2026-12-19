@@ -50,7 +50,7 @@ uniform sampler2D arenaTexture0;
 uniform sampler2D arenaTexture1;
 uniform vec3 arenaMean[2];
 // 0: time, wind x, z, strength. 1: ground kind, detail size, strength, the
-// ground's radius. 2: sky kind, cloud cover, the height the clouds start at.
+// ground's radius. 2: sky kind, cloud cover, cloud base height, pixel scenery.
 // 3, 4: a platform's center x, z, radius, shown. 5: platform detail on, size,
 // strength, where its patch ends with grass around it (0: its whole model).
 // 6: the grass's tip color and how much of it the blades take. 7: the ground
@@ -272,6 +272,89 @@ float ArenaPlatformReach(vec2 p)
     return d;
 }
 
+// The bright edge of both outdoor textures meets at the horizon. Keep
+// its color through day/night palettes and moves that fade the arena.
+vec3 ArenaPixelHaze(vec3 c)
+{
+    float white = min(c.r, min(c.g, c.b));
+    return c * mix(vec3(1.0), vec3(0.55, 0.83, 0.97), smoothstep(0.28, 1.0, white));
+}
+
+// A bank of rounded lobes with a flat base. Sample the whole silhouette
+// on a coarse grid fixed to the sky cylinder, including around its seam.
+vec3 ArenaPixelSky(vec3 sky, vec3 world, float height, float time)
+{
+    vec3 c = ArenaPixelHaze(sky);
+    if (height <= 0.0)
+        return c;
+    float angle = atan(world.x, -world.z) / 6.2831853;
+    float x = floor(fract(angle + time / 720.0) * 1536.0);
+    float y = floor(height * 2.8);
+    float cloud = 0.0;
+    for (int layer = 0; layer < 2; layer++) {
+        float u = x + float(layer) * 32.0;
+        uint seed = HashCell(ivec2(int(u / 64.0) % 24, layer + 13));
+        float width = 0.80 + float(seed & 7u) * 0.055;
+        float base = float(layer * 10 + 1) + float((seed >> 3) & 7u);
+        vec2 p = vec2(mod(u, 64.0) - 32.0, y - base);
+        p.x /= width;
+        if (p.y < 0.0 || float((seed >> 6) & 15u) > 24.0 * arena[2].y)
+            continue;
+        // Vary the leading edge and keep the lower puffs distinct.
+        if ((seed & 256u) != 0u)
+            p.x = -p.x;
+        float dome = 5.0 + float((seed >> 10) & 3u);
+        float shoulder = 4.0 + float((seed >> 12) & 3u);
+        float edge = min(length(p - vec2(-4, 4)) - dome, length(p - vec2(6, 3)) - shoulder);
+        edge = min(edge, length(p - vec2(-13, 1)) - 4.8);
+        edge = min(edge, length(p - vec2(12, 1)) - 3.8);
+        if (edge < 0.0 || (abs(p.x) < 19.0 && p.y < 3.0))
+            cloud = max(cloud, p.y < 2.0 ? 0.36 : (p.y < 4.0 && edge < -1.0 ? 0.60 : 0.88));
+    }
+    if (cloud > 0.0)
+        c = mix(c, ArenaSkyLight(), cloud);
+    return c;
+}
+
+// Layer flat cool bands over the water palette. Short dashes move on
+// stepped frames, fading before they become subpixel at the horizon.
+vec3 ArenaPixelSea(vec3 water, vec2 p, float reach, float time)
+{
+    float tick = floor(time * 8.0) / 8.0;
+    vec3 sky = ArenaRow(0);
+    vec3 light = mix(sky, vec3(ArenaLuma(sky)), 0.6);
+    float visibility = 1.0 - smoothstep(0.22, 0.58, reach);
+    float wave = ValueNoise(p * vec2(0.20, 0.85) + vec2(tick * 0.23, 0.0), 1.0);
+    vec3 c = mix(water * vec3(0.38, 0.82, 0.96), light * vec3(0.14, 0.62, 0.92), 0.48);
+    c *= 1.0 + (step(0.36, wave) + step(0.72, wave) - 1.0) * 0.10 * visibility;
+    c = mix(c, ArenaPixelHaze(sky), smoothstep(0.28, 1.0, reach) * 0.80);
+    vec2 grid = vec2(p.x / 5.0, p.y / 1.3);
+    grid.x += floor(grid.y) * 0.47;
+    uint seed = HashCell(ivec2(floor(grid)));
+    float phase = tick * 1.8 + float(seed & 31u);
+    vec2 dash = fract(grid) - vec2(0.5 + 0.13 * sin(phase), 0.25 + float((seed >> 5) & 7u) * 0.07);
+    if ((seed & 256u) != 0u && abs(dash.x) < 0.13 + 0.10 * sin(phase) && abs(dash.y) < 0.053)
+        c = mix(c, light * vec3(0.72, 0.98, 1.0), 0.58 * visibility);
+
+    // Interrupted rings around swimmers or the rim of a solid platform.
+    for (int i = 0; i < 2; i++) {
+        vec4 platform = arena[3 + i];
+        if (platform.w < 0.5)
+            continue;
+        vec2 delta = (p - platform.xy) / platform.z;
+        float d = length(delta);
+        float start = platform.w > 1.5 ? 0.26 : 1.0;
+        float pulse = fract(tick * 0.45 + float(i) * 0.5);
+        float r = d - start;
+        if (r < 0.0 || r > 0.75)
+            continue;
+        float arc = sin(atan(delta.y, delta.x) * 5.0 + tick);
+        if (r < 0.07 || (abs(r - pulse * 0.7) < 0.035 && arc > -0.5))
+            c = mix(c, light, r < 0.07 ? 0.78 : 0.68 * (1.0 - pulse));
+    }
+    return c;
+}
+
 // Ground painted under a tree stump: anything but the stump's reds and browns.
 bool StumpDisc(vec4 c)
 {
@@ -388,7 +471,9 @@ void main()
         float time = arena[0].x;
         vec2 wind = arena[0].yz;
         vec3 tint = polygonMode == 0 ? fragInColor.rgb : vec3(1.0);
-        bool clouds = int(arena[2].x + 0.5) == 1;
+        bool pixel = arena[2].w > 0.5;
+        int skyKind = int(arena[2].x + 0.5);
+        bool clouds = skyKind == 1 || skyKind == 3;
         vec3 c = texel.rgb;
         float alpha = 1.0;
         if (fieldEffectMode == 30) {
@@ -399,6 +484,8 @@ void main()
             c = fieldEffectPhase < 0.5 ? ArenaGradient(fragTexCoord.y) : ArenaSmoothTexel(fragTexCoord).rgb;
             float reach = length(world.xz) / max(arena[1].w, 1.0);
             float keep = 1.0 - smoothstep(0.40, 0.92, reach);
+            if (pixel && (clouds || skyKind == 2) && kind != 3)
+                c = mix(c, ArenaPixelHaze(c), smoothstep(0.40, 0.85, reach));
             if (kind == 1 || kind == 2) {
                 vec3 detail = ArenaDetail(arenaTexture0, arenaMean[0], world.xz, arena[1].y);
                 if (kind == 2) {
@@ -412,6 +499,8 @@ void main()
                     detail += shade * 0.05 - line * 0.16 * (1.0 - smoothstep(0.01, 0.06, width));
                 }
                 c = max(c + detail * arena[1].z * keep * ArenaDetailWeight(c), vec3(0.0));
+            } else if (kind == 3 && pixel) {
+                c = ArenaPixelSea(c, world.xz, reach, time);
             } else if (kind == 3) {
                 // Open water. Its swell tilts the surface, which mirrors the
                 // sky: the horizon's color, more of it the flatter the water
@@ -484,7 +573,7 @@ void main()
                     * min(arena[7].x * 3.0, 1.0);
             }
             // Clouds drift their shadows over open ground.
-            if (clouds) {
+            if (clouds && !(pixel && kind == 3)) {
                 float shadow = ArenaCloud(world.xz * 0.045 + wind * time * 0.035, arena[2].y);
                 c *= 1.0 - 0.20 * shadow * keep;
             }
@@ -509,7 +598,13 @@ void main()
             c = smoothTexel.rgb;
             alpha = smoothTexel.a;
             float height = world.y - arena[2].z;
-            if (clouds && fieldEffectPhase < 0.5 && height > 0.0) {
+            if (pixel && clouds && fieldEffectPhase < 0.5) {
+                if (skyKind == 3)
+                    c = ArenaGradient(fragTexCoord.y);
+                c = ArenaPixelSky(c, world, height, time);
+            } else if (pixel && skyKind == 2) {
+                c = mix(c, ArenaPixelHaze(c), 0.62);
+            } else if (clouds && fieldEffectPhase < 0.5 && height > 0.0) {
                 vec2 p = vec2(atan(world.x, -world.z) * 20.0 + time * 0.010, height * 0.42);
                 // Flat bases: the banks are densest just above where they start.
                 float cover = arena[2].y - 0.10 * smoothstep(2.0, 9.0, height);
@@ -634,7 +729,14 @@ void main()
         float ripple = arena[7].z;
         vec2 uv = fragTexCoord;
         float streak = 1.0;
-        if (ripple > 0.0) {
+        if (ripple > 0.0 && arena[2].w > 0.5) {
+            // Shift whole strips, leaving the sprite silhouette legible.
+            float row = floor(ground.y * 3.0);
+            float wave = sin(row * 1.4 + floor(time * 8.0) * 0.30);
+            float perPixel = max(length(dFdx(ground)), 0.00001);
+            uv += dFdx(fragTexCoord) * (round(wave) * 0.07 * ripple / perPixel);
+            streak = wave < -0.5 ? 0.38 : 0.80;
+        } else if (ripple > 0.0) {
             float spread = min(0.35 + height * 0.35, 1.6) * ripple;
             float swell = ArenaSwell(ground * vec2(1.0, 2.2));
             float wave = sin(ground.y * 9.0 + time * 2.2 + swell * 14.0);
