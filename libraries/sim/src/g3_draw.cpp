@@ -228,8 +228,68 @@ void G3SIM_EndFieldEmitterCollection()
     sCollectedLastFrame = sCollectEmitters;
     sCollectEmitters = false;
 }
+// The arena's ground (field effect 30) as triangles in world space, with
+// their texture coordinates: grass standing on it takes its color from there.
+struct ArenaTriangle {
+    float x[3], z[3], s[3], t[3];
+};
+static std::vector<ArenaTriangle> sArenaGround;
+static double sArenaWorldFromClip[9], sArenaWorldOffset[3];
+void G3SIM_BeginArenaGround(const float worldFromClip[9], const float offset[3])
+{
+    sArenaGround.clear();
+    for (int i = 0; i < 9; i++) sArenaWorldFromClip[i] = worldFromClip[i];
+    for (int i = 0; i < 3; i++) sArenaWorldOffset[i] = offset[i];
+}
+static void CollectArenaPolygon(const G3SIM_FxVtx_t *verts, int count)
+{
+    if (sArenaGround.size() >= 1024)
+        return;
+    float x[4], z[4];
+    for (int i = 0; i < count; i++) {
+        double clip[3] = { verts[i].x / 4096.0, verts[i].y / 4096.0, verts[i].w / 4096.0 };
+        double world[3];
+        for (int axis = 0; axis < 3; axis++) {
+            world[axis] = sArenaWorldOffset[axis];
+            for (int k = 0; k < 3; k++) world[axis] += sArenaWorldFromClip[axis * 3 + k] * clip[k];
+        }
+        x[i] = (float)world[0];
+        z[i] = (float)world[2];
+    }
+    for (int i = 1; i < count - 1; i++) {
+        const int corners[3] = { 0, i, i + 1 };
+        ArenaTriangle triangle;
+        for (int k = 0; k < 3; k++) {
+            triangle.x[k] = x[corners[k]];
+            triangle.z[k] = z[corners[k]];
+            triangle.s[k] = verts[corners[k]].s;
+            triangle.t[k] = verts[corners[k]].t;
+        }
+        sArenaGround.push_back(triangle);
+    }
+}
+BOOL G3SIM_GetArenaGroundCoord(float x, float z, float *s, float *t)
+{
+    for (const ArenaTriangle &triangle : sArenaGround) {
+        float ax = triangle.x[1] - triangle.x[0], az = triangle.z[1] - triangle.z[0];
+        float bx = triangle.x[2] - triangle.x[0], bz = triangle.z[2] - triangle.z[0];
+        float area = ax * bz - az * bx;
+        if (std::fabs(area) < 1e-6f)
+            continue;
+        float px = x - triangle.x[0], pz = z - triangle.z[0];
+        float u = (px * bz - pz * bx) / area, v = (ax * pz - az * px) / area;
+        if (u < -0.001f || v < -0.001f || u + v > 1.001f)
+            continue;
+        *s = triangle.s[0] + u * (triangle.s[1] - triangle.s[0]) + v * (triangle.s[2] - triangle.s[0]);
+        *t = triangle.t[0] + u * (triangle.t[1] - triangle.t[0]) + v * (triangle.t[2] - triangle.t[0]);
+        return TRUE;
+    }
+    return FALSE;
+}
 void G3SIM_CollectEmitterPolygon(const G3SIM_FxVtx_t *verts, int count)
 {
+    if (sFieldEffectMode == 30)
+        CollectArenaPolygon(verts, count);
     if (!sCollectEmitters)
         return;
     if (sFieldEffectMode == 27) {
@@ -595,6 +655,15 @@ static void* getTexPlttVramBank()
 	return vramBank;
 }
 
+// Draws the batch first when it has no room for count more vertices: many
+// polygons in one state (an arena's grass) would overflow it.
+void G3SIM_ReserveVerts(u32 count)
+{
+	if (s_G3DrawCurVertIdx + count >= G3_DRAW_MAX_VERTS) {
+		G3SIM_FlushArray();
+	}
+}
+
 void G3SIM_AddVtx(G3SIM_Vertex_t * vtx)
 {
 	memcpy(&s_G3DrawVerts[s_G3DrawCurVertIdx], vtx, sizeof(G3SIM_Vertex_t));
@@ -950,6 +1019,25 @@ void G3SIM_FlushArray()
 	G3SIM_ApplyFog(fog);
 
 
+        // A sprite's image in an arena's ground (mode 35) is blended over the
+        // ground now, before the sprite itself is drawn over it: the image
+        // lies where the ground is, in front of whatever part of the sprite
+        // reaches below its feet. It leaves the depth as it is, and its
+        // overlapping cells blend once, by the polygon ID.
+        if (sFieldEffectMode == 35) {
+            glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "alphaPass"), 0);
+            glEnable(GL_STENCIL_TEST);
+            glStencilMask(0x7f);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+            glStencilFunc(GL_NOTEQUAL, 0x40 | s_curPolygonAttr.polygonId, 0x7f);
+            glDepthMask(GL_FALSE);
+            glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            G3SIM_DrawArray();
+            glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_STENCIL_TEST);
+            glStencilMask(0xff);
+        } else
 	// If this is a translucent draw, save it for the end of the frame to render it last
         if (
             (s_texImageParam.textureFormat == GX_TEXFMT_A3I5

@@ -112,6 +112,65 @@ void SIM_SetFieldSurface(BOOL surface);
 // Field color grade, applied to the 3D world before fog and bloom; emissive
 // materials bypass it. Identity: tints of 1, exposure, saturation, contrast 1.
 void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float exposure, float saturation, float contrast);
+// A battle arena drawn in high resolution. Four field effects shade its
+// polygons from their world position, so they need SIM_SetFieldWorld: 30 the
+// backdrop's level ground (phase 0: its texture is a gradient from the
+// horizon, row by row, of which each row's mean color is used; phase 1: its
+// texture as mapped, smoothed), 31 the sky around it (phase 1: without the
+// clouds, for anything else that only needs smoothing), 32 a platform and 33
+// grass cards (phase 1: stationary scenery). 34 draws a polygon as it is. All five take the arena's
+// shadows. 35 draws a sprite as its image in the ground: its polygons are the
+// sprite's, turned over below the ground (y 0), and show where the ground is
+// seen through them, blended over it as SIMArena.mirror says. They are drawn
+// at once, whatever their alpha, so draw them after the ground and before
+// what stands on it. The models' own textures give the colors, so their palette
+// fades and lighting carry over; the detail textures add what their
+// resolution lacks.
+#define SIM_ARENA_TEXTURES 3
+#define SIM_ARENA_SHADOWS 8
+#define SIM_ARENA_SCENE_COURT 64 // Polished room with a circular illuminated court
+enum {
+    SIM_ARENA_GROUND_PLAIN, // the model's colors, smoothed
+    SIM_ARENA_GROUND_DETAIL, // with detail texture 0
+    SIM_ARENA_GROUND_TILES, // with detail texture 0 cut into slabs
+    SIM_ARENA_GROUND_WATER, // open water: swell that mirrors the sky, and foam around the platforms
+};
+enum {
+    SIM_ARENA_SKY_PLAIN, // the model's colors, smoothed
+    SIM_ARENA_SKY_CLOUDS, // with drifting clouds, and their shadows on the ground
+    SIM_ARENA_SKY_HAZE, // cool a bright sky in pixel scenery, without clouds
+    SIM_ARENA_SKY_BANDED, // pixel clouds on a sky averaged across each row
+    SIM_ARENA_SKY_MEADOW, // rolling hills and a shared meadow palette
+};
+typedef struct SIMArena {
+    float time; // seconds; animates wind, clouds and water
+    float wind[3]; // direction x and z, strength
+    float ground[4]; // SIM_ARENA_GROUND_*, the detail texture's size in world units, its strength, the ground's radius
+    float sky[4]; // SIM_ARENA_SKY_*, cloud cover (0 to 1), cloud base height, reserved
+    float platforms[2][4]; // center x and z, radius, 1 if shown
+    float platform[4]; // 1 with detail texture 1, the texture's size in world units, its strength, and with grass around the platforms the share of their radius their patch ends at (0: the whole model is drawn)
+    float grass[4]; // tip color r, g, b and how much of it the blades take
+    // The ground as a mirror (field effect 35): how much of an image it shows (0: none, and no gloss on slabs), the
+    // height up to which it shows what stands on it, how much ripples break the image up (0: a still floor), and 1
+    // if the platforms mirror as the ground does
+    float mirror[4];
+    // For field effect 35 under a Z buffer: the view's depth (-1 to 1) at a clip w is depth[0] + depth[1] / w
+    float depth[2];
+    float scenery[3]; // BW field ID or SIM_ARENA_SCENE_* (0 disables scenery), fade 0..1, target RGB555
+    // Soft shadows on the arena, ellipses on the ground: center x, z, the direction of the long axis x, z (a unit
+    // vector), half length, half width, strength (0 to 1)
+    int shadowCount;
+    float shadows[SIM_ARENA_SHADOWS][7];
+} SIMArena;
+// An arena texture (0: ground, 1: platforms, 2: pixel scenery), RGBA, 4 bytes a
+// texel; NULL frees it. It stays until replaced.
+void SIM_SetArenaTexture(int slot, const u8 *rgba, int width, int height);
+// This frame's arena. Call before drawing with the arena's field effects.
+void SIM_SetArena(const SIMArena *arena);
+// The texture coordinate (0 to 1 across the texture) the ground polygons
+// drawn with field effect 30 since SIM_SetArena have at a world position.
+// FALSE where none of them covers it.
+BOOL SIM_GetArenaGroundCoord(float x, float z, float *s, float *t);
 int SIM_runNitroOSThread(void * thread);
 void * SIM_sndAlarm(void * arg);
 void SIM_u16ToRGB( u16 in, u8 * r, u8 *g, u8 * b );

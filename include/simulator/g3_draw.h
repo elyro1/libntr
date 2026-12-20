@@ -34,6 +34,7 @@ extern "C" {
 #endif
 
 void G3SIM_AddVtx(G3SIM_Vertex_t * vtx);
+void G3SIM_ReserveVerts(u32 count);
 void G3SIM_DrawArray();
 void G3SIM_DrawCleanUp();
 void G3SIM_DrawInit();
@@ -44,6 +45,9 @@ void G3SIM_FlushArray();
 void G3SIM_SetTextureSmoothing(BOOL enabled);
 void G3SIM_SetFieldEffect(int mode, float phase);
 void G3SIM_SetFieldSurface(int surface);
+// Starts recording the polygons of field effect 30 in world space; see SIM_GetArenaGroundCoord.
+void G3SIM_BeginArenaGround(const float worldFromClip[9], const float offset[3]);
+BOOL G3SIM_GetArenaGroundCoord(float x, float z, float *s, float *t);
 void G3SIM_SetFieldEmitterCollection(BOOL enabled, const float worldFromClip[9], const float offset[3]);
 void G3SIM_EndFieldEmitterCollection(void);
 // bloom scales the emission this effect contributes to the bloom pass.

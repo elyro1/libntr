@@ -523,6 +523,100 @@ void SIM_SetFieldAtmosphere(float fogR, float fogG, float fogB, float strength, 
   glProgramUniform2f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "atmosphereRange"), start, end);
 }
 
+// The arena's detail textures keep their own texture units, past the ones the
+// 2D compositor leaves its layers bound to.
+static constexpr GLint s_ArenaTexUnit = 17;
+static GLuint sArenaTextures[SIM_ARENA_TEXTURES];
+static float sArenaMeans[SIM_ARENA_TEXTURES][3];
+void SIM_SetArenaTexture(int slot, const u8 *rgba, int width, int height) {
+  if (slot < 0 || slot >= SIM_ARENA_TEXTURES) return;
+  G3SIM_FlushArray();
+  G3SIM_DrawItems();
+  if (sArenaTextures[slot]) {
+    glDeleteTextures(1, &sArenaTextures[slot]);
+    sArenaTextures[slot] = 0;
+  }
+  glActiveTexture(GL_TEXTURE0 + s_ArenaTexUnit + slot);
+  if (rgba != nullptr && width > 0 && height > 0) {
+    glGenTextures(1, &sArenaTextures[slot]);
+    glBindTexture(GL_TEXTURE_2D, sArenaTextures[slot]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    if (slot == 2) {
+      // Unfiltered panorama and cutouts are read with texelFetch.
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    } else {
+      // The shader adds a texel's difference from the texture's mean color.
+      double sum[3] = {};
+      for (int i = 0; i < width * height; i++)
+        for (int c = 0; c < 3; c++) sum[c] += rgba[i * 4 + c];
+      for (int c = 0; c < 3; c++) sArenaMeans[slot][c] = (float)(sum[c] / (255.0 * width * height));
+      glGenerateMipmap(GL_TEXTURE_2D);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+      // The ground is seen at a shallow angle, where plain mipmaps blur it.
+      if (GLAD_GL_EXT_texture_filter_anisotropic || GLAD_GL_ARB_texture_filter_anisotropic) {
+        GLfloat most = 1;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &most);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, most < 16 ? most : 16);
+      }
+    }
+  } else {
+    glBindTexture(GL_TEXTURE_2D, 0);
+  }
+  glActiveTexture(GL_TEXTURE0);
+}
+void SIM_SetArena(const SIMArena *arena) {
+  G3SIM_FlushArray();
+  G3SIM_DrawItems();
+  const GLuint program = g3shaderProgramID;
+  float values[8][4] = {
+    { arena->time, arena->wind[0], arena->wind[1], arena->wind[2] },
+    { arena->ground[0], arena->ground[1], arena->ground[2], arena->ground[3] },
+    { arena->sky[0], arena->sky[1], arena->sky[2], arena->sky[3] },
+    { arena->platforms[0][0], arena->platforms[0][1], arena->platforms[0][2], arena->platforms[0][3] },
+    { arena->platforms[1][0], arena->platforms[1][1], arena->platforms[1][2], arena->platforms[1][3] },
+    { arena->platform[0], arena->platform[1], arena->platform[2], arena->platform[3] },
+    { arena->grass[0], arena->grass[1], arena->grass[2], arena->grass[3] },
+    { arena->mirror[0], arena->mirror[1], arena->mirror[2], arena->mirror[3] },
+  };
+  // Without its texture a detail falls back to the model's colors.
+  if (!sArenaTextures[0] && values[1][0] != static_cast<float>(SIM_ARENA_GROUND_WATER)) values[1][0] = SIM_ARENA_GROUND_PLAIN;
+  if (!sArenaTextures[1]) values[5][0] = 0;
+  G3SIM_BeginArenaGround(sFieldWorldFromClip, sFieldWorldOffset);
+  glProgramUniform4fv(program, glGetUniformLocation(program, "arena"), 8, &values[0][0]);
+  glProgramUniform2fv(program, glGetUniformLocation(program, "arenaDepth"), 1, arena->depth);
+  glProgramUniform3fv(program, glGetUniformLocation(program, "arenaScenery"), 1, arena->scenery);
+  glProgramUniform3fv(program, glGetUniformLocation(program, "arenaMean"), 2, &sArenaMeans[0][0]);
+  float shadows[SIM_ARENA_SHADOWS * 2][4] = {};
+  int shadowCount = arena->shadowCount < 0 ? 0 : arena->shadowCount > SIM_ARENA_SHADOWS ? SIM_ARENA_SHADOWS : arena->shadowCount;
+  for (int i = 0; i < shadowCount; i++) {
+    const float *shadow = arena->shadows[i];
+    shadows[i * 2][0] = shadow[0];
+    shadows[i * 2][1] = shadow[1];
+    shadows[i * 2][2] = shadow[2];
+    shadows[i * 2][3] = shadow[3];
+    shadows[i * 2 + 1][0] = 1.0f / (shadow[4] > 0.01f ? shadow[4] : 0.01f);
+    shadows[i * 2 + 1][1] = 1.0f / (shadow[5] > 0.01f ? shadow[5] : 0.01f);
+    shadows[i * 2 + 1][2] = shadow[6];
+  }
+  glProgramUniform4fv(program, glGetUniformLocation(program, "arenaShadow"), SIM_ARENA_SHADOWS * 2, &shadows[0][0]);
+  glProgramUniform1i(program, glGetUniformLocation(program, "arenaShadowCount"), shadowCount);
+  for (int slot = 0; slot < SIM_ARENA_TEXTURES; slot++) {
+    char name[32];
+    snprintf(name, sizeof(name), "arenaTexture%d", slot);
+    glProgramUniform1i(program, glGetUniformLocation(program, name), s_ArenaTexUnit + slot);
+    glActiveTexture(GL_TEXTURE0 + s_ArenaTexUnit + slot);
+    glBindTexture(GL_TEXTURE_2D, sArenaTextures[slot]);
+  }
+  glActiveTexture(GL_TEXTURE0);
+}
+BOOL SIM_GetArenaGroundCoord(float x, float z, float *s, float *t) {
+  return G3SIM_GetArenaGroundCoord(x, z, s, t);
+}
+
 
 // Shaders
 static GLint g2VertexShader;
