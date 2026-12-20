@@ -408,6 +408,8 @@ vec3 BeachFloor(vec2 p, float reach, float time, float band)
     return sea;
 }
 
+const int SIM_ARENA_SCENE_COURT = 64;
+
 // The camera can pull outside the room during a send-out. Always look
 // through the near side to the far side of each fixed cylinder.
 bool RoomWallCoord(vec3 ray, float radius, out vec2 uv)
@@ -449,10 +451,74 @@ float RoomLine(float d, float halfWidth)
     return 1.0 - smoothstep(halfWidth - aa, halfWidth + aa, abs(d));
 }
 
-vec3 RoomFloor(vec2 p, int scene)
+// A tiled court with a brass centre and two lights chasing each other
+// around the inlaid rails. Keep the crossbar aligned with the entrance.
+vec3 ChampionCourt(vec2 p, float r, float joint, float time)
 {
-    // Local axes line up with the main entrance, including its carpet.
-    p = mat2(0.93233, 0.36162, -0.36162, 0.93233) * p;
+    vec3 graphite = vec3(0.16, 0.16, 0.18);
+    vec3 stone = vec3(0.36, 0.36, 0.38);
+    vec3 c = mix(stone, graphite, smoothstep(11.9, 12.1, r));
+    c += 0.045 * RoomLine(joint - 0.5, 0.046);
+    vec2 studs = abs(fract(p / 0.94) - 0.5);
+    vec3 gold = mix(vec3(0.96, 0.91, 0.57), vec3(0.65, 0.61, 0.26), smoothstep(0.4, 4.0, r));
+    gold *= 1.0 - 0.12 * RoomLine(max(studs.x, studs.y), 0.16);
+    c = mix(c, gold, 1.0 - smoothstep(3.9, 4.1, r));
+
+    float rail = min(abs(r - 12.0), abs(r - 4.0));
+    float bar = max(abs(p.y), abs(r - 8.0) - 4.0);
+    float d = min(rail, bar);
+    float pulse = dot(p / max(r, 0.001), vec2(cos(time * 0.8), sin(time * 0.8)));
+    pulse *= pulse;
+    float bright = smoothstep(0.55, 1.0, pulse);
+    if (bar < rail) bright = smoothstep(0.4, 1.0, cos(r * 0.95 - time * 2.4));
+    vec3 light = mix(vec3(0.08, 0.39, 0.37), vec3(0.0, 0.94, 0.81), bright);
+    c = mix(c, vec3(0.11, 0.17, 0.18), RoomLine(d, 0.68));
+    c = mix(c, light * 0.65, RoomLine(d, 0.43));
+    c = mix(c, light, RoomLine(d, 0.23));
+    return c + light * 0.14 * (1.0 - smoothstep(0.0, 1.3, d));
+}
+
+// Local axes line up with the centre of the rear wall.
+const mat2 roomAxes = mat2(0.93233, 0.36162, -0.36162, 0.93233);
+
+const vec2 liftHalfSize = vec2(2.7, 3.0);
+
+float LiftEdge(vec2 p)
+{
+    vec2 d = abs(p) - liftHalfSize;
+    return max(max(d.x, d.y), d.x + d.y + 0.48);
+}
+
+vec3 LiftPlatform(vec3 ray, vec3 color)
+{
+    // Intersect the horizontal deck just above the floor, then the short
+    // silver skirt between the deck and the tiles.
+    vec2 stepXZ = roomAxes * ray.xz / ray.y;
+    if (stepXZ.y <= 0.0) return color;
+    vec2 base = roomAxes * cameraWorld.xz - stepXZ * cameraWorld.y + vec2(0.0, 28.0);
+    vec2 rise = stepXZ * 0.28;
+    vec2 top = base + rise;
+    float edge = LiftEdge(top);
+    if (edge < 0.0) {
+        vec2 st = vec2(0.5) + vec2(0.5, -0.5) * top / liftHalfSize;
+        vec3 deck = texelFetch(arenaTexture2, ivec2(st * 64.0) + ivec2(64, 128), 0).rgb;
+        return deck * (1.0 - 0.35 * smoothstep(0.48, 1.0, st.y));
+    }
+    const vec3 silver = vec3(0.54, 0.55, 0.56);
+    float bottom = LiftEdge(base);
+    if (bottom < 0.0) {
+        float depth = edge / (edge - bottom);
+        return silver * (depth < 0.2 ? 1.14 : depth < 0.7 ? 0.92 : 0.72);
+    }
+    // Only the vertical lip is visible in the polished floor.
+    float reflection = 1.0 - smoothstep(-0.4, 0.4, LiftEdge(base - rise));
+    color *= 0.5 + 0.5 * smoothstep(0.0, 0.65, bottom);
+    return mix(color, silver, reflection * arena[7].x * 0.6);
+}
+
+vec3 RoomFloor(vec2 p, int scene, float time)
+{
+    p = roomAxes * p;
     float r = length(p);
     vec2 grid = p / 3.8;
     if (scene == 13) grid = vec2(p.x + p.y, p.x - p.y) / 5.2;
@@ -467,7 +533,9 @@ vec3 RoomFloor(vec2 p, int scene)
     float ring = RoomLine(r - 12.0, 0.10) + RoomLine(r - 12.55, 0.032);
     vec3 brass = vec3(0.95, 0.68, 0.31);
     vec3 c;
-    if (scene == 12) {
+    if (scene == SIM_ARENA_SCENE_COURT) {
+        c = ChampionCourt(p, r, joint, time);
+    } else if (scene == 12) {
         c = mix(vec3(0.23, 0.16, 0.43), vec3(0.47, 0.28, 0.69), 1.0 - smoothstep(2.0, 22.0, r));
         // A brass orrery inlaid with four-pointed stars.
         float orbit = RoomLine(r - 8.0, 0.045) + RoomLine(r - 8.28, 0.03);
@@ -527,7 +595,7 @@ vec3 RoomSurface(vec3 world, int scene, float time)
     if (uv.y >= 0.0) {
         color = RoomWall(uv, scene, time);
     } else {
-        color = RoomFloor(world.xz, scene);
+        color = RoomFloor(world.xz, scene, time);
         float strength = arena[7].x * (1.0 - smoothstep(0.0, 185.0, -uv.y));
         if (strength > 0.0) {
             uv.y = -uv.y;
@@ -538,13 +606,19 @@ vec3 RoomSurface(vec3 world, int scene, float time)
         }
     }
 
+    if (scene == SIM_ARENA_SCENE_COURT && ray.y < -0.001) {
+        color = LiftPlatform(ray, color);
+    }
+
     // A second, open ring holds a pair of pedestals in each wing. Read
     // cutout zero upside down below the floor for a matching reflection.
     const float fixtureRadius = 24.0;
     vec2 fixture;
     if (!RoomWallCoord(ray, fixtureRadius, fixture)) return color;
-    float size = scene == 14 ? 3.5 : 4.2;
-    float arc = abs(mod(fixture.x + 384.0, 768.0) - 384.0) - 221.0;
+    float size = scene == SIM_ARENA_SCENE_COURT ? 6.7 : scene == 14 ? 3.5 : 4.2;
+    float wing = mod(fixture.x + 384.0, 768.0) - 384.0;
+    float arc = abs(wing) - (scene == SIM_ARENA_SCENE_COURT ? 240.0 : 221.0);
+    if (scene == SIM_ARENA_SCENE_COURT && wing > 0.0) arc = -arc;
     vec2 st = vec2(arc * (fixtureRadius * 6.2831853 / 3072.0), fixture.y / 15.75) / size;
     if (abs(st.x) < 0.5 && abs(st.y) < 1.0) {
         ivec2 at = ivec2(vec2(st.x + 0.5, abs(st.y)) * 64.0) + ivec2(0, 128);
@@ -681,7 +755,7 @@ void main()
         bool meadow = skyKind == 4;
         int scene = int(arenaScenery.x);
         bool town = scene == 2 || scene == 3;
-        bool room = (scene >= 12 && scene <= 15) || scene == 46;
+        bool room = (scene >= 12 && scene <= 15) || scene == 46 || scene == SIM_ARENA_SCENE_COURT;
         bool clouds = skyKind == 1 || skyKind == 3 || meadow;
         vec3 c = texel.rgb;
         float alpha = 1.0;
@@ -693,6 +767,12 @@ void main()
             alpha = texel.a;
             tint = vec3(1.0);
         } else if (room && (fieldEffectMode == 30 || fieldEffectMode == 31)) {
+            // The scrolling field under this room slopes away from the
+            // platforms. Project the court onto their plane instead.
+            if (scene == SIM_ARENA_SCENE_COURT && fieldEffectMode == 30 && world.y < cameraWorld.y - 0.001) {
+                vec3 ray = world - cameraWorld;
+                world = cameraWorld + ray * (-cameraWorld.y / ray.y);
+            }
             c = RoomSurface(world, scene, time);
             tint = vec3(1.0);
             if (fieldEffectMode == 30) {
@@ -875,6 +955,15 @@ void main()
                 float point = sqrt(abs(r - 0.80) * 9.0) + sqrt(sector * 5.0);
                 glass = mix(glass, vec3(1.0, 0.89, 0.58), 1.0 - smoothstep(0.90, 1.12, point));
                 c = mix(glass, c, arenaScenery.y);
+                tint = vec3(1.0);
+            } else if (scene == SIM_ARENA_SCENE_COURT) {
+                float r = ArenaPlatformReach(world.xz);
+                vec3 dais = mix(vec3(0.78, 0.77, 0.71), vec3(0.22, 0.25, 0.27), smoothstep(0.12, 0.88, r));
+                dais = mix(dais, vec3(0.93, 0.81, 0.40), RoomLine(r - 0.66, 0.018));
+                dais *= 1.0 - 0.42 * smoothstep(0.71, 0.76, r);
+                dais += vec3(0.0, 0.28, 0.24) * (1.0 - smoothstep(0.0, 0.13, abs(r - 0.86)));
+                dais = mix(dais, vec3(0.04, 0.83, 0.73), RoomLine(r - 0.86, 0.026));
+                c = mix(dais, c, arenaScenery.y);
                 tint = vec3(1.0);
             } else if (room) {
                 float r = ArenaPlatformReach(world.xz);

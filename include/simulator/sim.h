@@ -128,6 +128,7 @@ void SIM_SetFieldGrade(const float shadows[3], const float highlights[3], float 
 // resolution lacks.
 #define SIM_ARENA_TEXTURES 3
 #define SIM_ARENA_SHADOWS 8
+#define SIM_ARENA_SCENE_COURT 64 // Polished room with a circular illuminated court
 enum {
     SIM_ARENA_GROUND_PLAIN, // the model's colors, smoothed
     SIM_ARENA_GROUND_DETAIL, // with detail texture 0
@@ -155,7 +156,7 @@ typedef struct SIMArena {
     float mirror[4];
     // For field effect 35 under a Z buffer: the view's depth (-1 to 1) at a clip w is depth[0] + depth[1] / w
     float depth[2];
-    float scenery[3]; // BW field ID (0 disables pixel scenery), fade 0..1, target RGB555
+    float scenery[3]; // BW field ID or SIM_ARENA_SCENE_* (0 disables scenery), fade 0..1, target RGB555
     // Soft shadows on the arena, ellipses on the ground: center x, z, the direction of the long axis x, z (a unit
     // vector), half length, half width, strength (0 to 1)
     int shadowCount;
