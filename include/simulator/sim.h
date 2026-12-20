@@ -145,7 +145,7 @@ typedef struct SIMArena {
     float time; // seconds; animates wind, clouds and water
     float wind[3]; // direction x and z, strength
     float ground[4]; // SIM_ARENA_GROUND_*, the detail texture's size in world units, its strength, the ground's radius
-    float sky[4]; // SIM_ARENA_SKY_*, cloud cover (0 to 1), cloud base height, 1 for pixel scenery
+    float sky[4]; // SIM_ARENA_SKY_*, cloud cover (0 to 1), cloud base height, reserved
     float platforms[2][4]; // center x and z, radius, 1 if shown
     float platform[4]; // 1 with detail texture 1, the texture's size in world units, its strength, and with grass around the platforms the share of their radius their patch ends at (0: the whole model is drawn)
     float grass[4]; // tip color r, g, b and how much of it the blades take
