@@ -408,15 +408,17 @@ vec3 BeachFloor(vec2 p, float reach, float time, float band)
     return sea;
 }
 
-// The indoor wall is closer than the outdoor sky drum. Trace the same
-// cylinder above and below the floor so arches meet their reflections
-// even while the battle camera moves.
-vec2 RoomWallCoord(vec3 ray, float radius)
+// The camera can pull outside the room during a send-out. Always look
+// through the near side to the far side of each fixed cylinder.
+bool RoomWallCoord(vec3 ray, float radius, out vec2 uv)
 {
     float along = dot(cameraWorld.xz, ray.xz);
-    float distanceToWall = sqrt(max(0.0, along * along + radius * radius - dot(cameraWorld.xz, cameraWorld.xz))) - along;
-    vec3 hit = cameraWorld + ray * distanceToWall;
-    return vec2((atan(hit.x, -hit.z) + 0.37) * (3072.0 / 6.2831853), hit.y * 15.75);
+    float across = dot(cameraWorld.xz, vec2(-ray.z, ray.x));
+    float chordSq = radius * radius - across * across;
+    float distanceToWall = sqrt(max(0.0, chordSq)) - along;
+    vec3 hit = cameraWorld + ray * max(0.0, distanceToWall);
+    uv = vec2((atan(hit.x, -hit.z) + 0.37) * (3072.0 / 6.2831853), hit.y * 15.75);
+    return chordSq >= 0.0 && distanceToWall > 0.0;
 }
 
 vec3 RoomWall(vec2 p, int scene, float time)
@@ -519,8 +521,8 @@ vec3 RoomSurface(vec3 world, int scene, float time)
 {
     vec3 ray = world - cameraWorld;
     ray /= max(length(ray.xz), 0.0001);
-    float eyeRadius = length(cameraWorld.xz);
-    vec2 uv = RoomWallCoord(ray, max(31.0, eyeRadius + 1.0));
+    vec2 uv;
+    RoomWallCoord(ray, 31.0, uv);
     vec3 color;
     if (uv.y >= 0.0) {
         color = RoomWall(uv, scene, time);
@@ -538,10 +540,12 @@ vec3 RoomSurface(vec3 world, int scene, float time)
 
     // A second, open ring holds a pair of pedestals in each wing. Read
     // cutout zero upside down below the floor for a matching reflection.
-    vec2 fixture = RoomWallCoord(ray, max(24.0, eyeRadius + 1.0));
+    const float fixtureRadius = 24.0;
+    vec2 fixture;
+    if (!RoomWallCoord(ray, fixtureRadius, fixture)) return color;
     float size = scene == 14 ? 3.5 : 4.2;
     float arc = abs(mod(fixture.x + 384.0, 768.0) - 384.0) - 221.0;
-    vec2 st = vec2(arc * (24.0 * 6.2831853 / 3072.0), fixture.y / 15.75) / size;
+    vec2 st = vec2(arc * (fixtureRadius * 6.2831853 / 3072.0), fixture.y / 15.75) / size;
     if (abs(st.x) < 0.5 && abs(st.y) < 1.0) {
         ivec2 at = ivec2(vec2(st.x + 0.5, abs(st.y)) * 64.0) + ivec2(0, 128);
         vec4 object = texelFetch(arenaTexture2, at, 0);
