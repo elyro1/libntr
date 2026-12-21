@@ -97,7 +97,7 @@ int main() {
     std::vector<unsigned short> blend(384 * 4);
     for (int row = 0; row < 384; row++) {
         blend[row * 4 + 1] = 1801; // Route 210: EVA=9, EVB=7.
-        blend[row * 4 + 3] = 2 | (3 << 2) | (1 << 4); // BG priorities.
+        blend[row * 4 + 3] = 0x368d; // Back to front: BG1, BG0, BG2, BG3.
     }
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, textures[6]);
@@ -108,8 +108,11 @@ int main() {
     glUniform1i(location("g3FogTexture"), 1);
     glUniform1i(location("fieldParticlesTexture"), 7);
     glUniform1i(location("objWindowTexture"), 3);
+    glUniform1i(location("objPriorities"), 15);
     glUniform1i(location("bg0as3d"), 1);
     glUniform1i(location("fieldTransitionMask"), -1);
+    glUniform1i(location("smoothBgLayer"), -1);
+    glUniform1i(location("edgeLayer"), -1);
     glUniform1f(location("presentationWidth"), 448);
     glUniform1f(location("fieldWidth"), 448);
     glUniform4f(location("backdropColor"), 0, 0, 0, 1);
@@ -187,7 +190,7 @@ int main() {
     glUniform1iv(location("objTexture"), 5, objects);
     for (int row = 0; row < 384; row++) {
         blend[row * 4] = 0; // No color effects.
-        blend[row * 4 + 3] = 3 | (3 << 2) | (3 << 4); // BG3 in front.
+        blend[row * 4 + 3] = 0x3cde; // BG3 in front of three priority 3 layers.
     }
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, textures[6]);
@@ -224,6 +227,32 @@ int main() {
         }
     }
     std::puts("PASS: BG3 wipe at 4:3, 16:9 and 21:9; native OBJ, wide world, transparent openings, full coverage, reset");
+    // Both screen positions must use the whole single-screen 3D texture.
+    // Leave the previous OBJ bound to catch stale pixels from skipped uploads.
+    glViewport(0, 0, 8, 8);
+    glUniform1f(location("presentationWidth"), 256);
+    glUniform1f(location("fieldWidth"), 256);
+    glUniform1i(location("fieldTransitionMask"), -1);
+    glUniform1i(location("objPriorities"), 0);
+    backgrounds[3] = 3;
+    glUniform1iv(location("bgTexture"), 4, backgrounds);
+    unsigned char rows[] = {32,0,0,255, 64,0,0,255, 96,0,0,255, 128,0,0,255};
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, textures[0]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, rows);
+    for (int top : {0, 1}) {
+        glUniform1i(location("topScreen"), top);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        unsigned char result[16];
+        glReadPixels(4, top * 4, 1, 4, GL_RGBA, GL_UNSIGNED_BYTE, result);
+        for (int y = 0; y < 4; y++) {
+            if (result[y * 4] != rows[y * 4]) {
+                std::fprintf(stderr, "FAIL: top=%d, row=%d, red=%d\n", top, y, result[y * 4]);
+                return 7;
+            }
+        }
+    }
+    std::puts("PASS: 3D on either screen and empty OBJ priority");
     if (glGetError() != GL_NO_ERROR) return 5;
     std::puts("PASS: route fog, dark gym, flashlight reveal, and gym-to-weather transition with backdrop/OBJ and BG2 overlay");
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

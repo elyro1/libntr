@@ -11,8 +11,7 @@ uniform bool g3FogAlphaOnly;
 uniform sampler2D bgTexture[4];
 uniform sampler2D objTexture[5]; //The extra element is for OBJs drawn on top of all BGs
 uniform sampler2D objWindowTexture;
-int bgOrder[4];
-int bgPriorities[4];
+uniform int objPriorities;
 uniform usampler2D windowMaskTexture;
 uniform usampler2D scanlineBlendTexture;
 int bldcnt;
@@ -152,11 +151,13 @@ vec4 sampleBg(int layer) {
         return texture(bgTexture[layer], fragTexCoord);
     }
     if (layer == 0 && bg0as3d != 0) {
-        vec4 scene = texture(bgTexture[layer], worldCoord);
+        // The 3D target contains just the main engine, whichever screen it drives.
+        vec2 sceneCoord = vec2(worldCoord.x, worldCoord.y * 2.0 - float(topScreen));
+        vec4 scene = texture(bgTexture[layer], sceneCoord);
         // Rendering into transparent black stores premultiplied RGB. Recover
         // the source color before applying fog and DS background blending.
         if (scene.a > 0.0) scene.rgb /= scene.a;
-        vec4 fog = texture(g3FogTexture, worldCoord);
+        vec4 fog = texture(g3FogTexture, sceneCoord);
         if (!g3FogAlphaOnly) scene.rgb = mix(scene.rgb, fog.rgb, fog.a);
         scene.a = mix(scene.a, g3FogAlpha, fog.a);
         if (bloomStrength > 0.0) {
@@ -209,6 +210,7 @@ vec4 sampleBg(int layer) {
     return texture(bgTexture[layer], uiCoord);
 }
 vec4 sampleObj(int layer) {
+    if ((objPriorities & (1 << layer)) == 0) return vec4(0.0);
     if (!fieldMoveCutIn && (windowMask & 16) == 0) return vec4(0.0);
     if (wideUI) {
         if ((windowMask & 16) == 0 || layer > 3) return vec4(0.0);
@@ -274,117 +276,65 @@ void main()
     bldcnt = int(blend.r);
     bldalpha = int(blend.g);
     bldy = int(blend.b);
-    for (int bg = 0; bg < 4; bg++) {
-        bgPriorities[bg] = (int(blend.a) >> (bg * 2)) & 3;
-        bgOrder[bg] = bg;
-    }
-    // Back to front; lower BG number wins when priorities match.
-    for (int i = 0; i < 3; i++) for (int j = i + 1; j < 4; j++) {
-        int a = bgOrder[i], b = bgOrder[j];
-        if (bgPriorities[a] < bgPriorities[b]
-            || (bgPriorities[a] == bgPriorities[b] && a < b)) {
-            bgOrder[i] = b;
-            bgOrder[j] = a;
-        }
-    }
     bool outside = uiCoord.x < 0.0 || uiCoord.x >= 1.0;
     bool filler = singleScreen && fieldWidth == 256.0 && outside && !wideTrainerBanner && !wideUI
         && menuBackgroundLayers == 0;
     if (filler) {
         color = sideBackground();
     } else {
-    for(int i=0; i<4; i++) {
-        int bgNum = bgOrder[i];
-        int curPrio = bgPriorities[bgNum];
-        // Draw the OBJs that are at or below the current BG priority
-        for(int j=3-oamsDrawn; j>curPrio; j--) {
-            if(sampleObj(j).a > 0.1) {
-                color = sampleObj(j);
-                currentBgDrawn = 4;
+        // A later BG blends against the previous layer's original sample,
+        // even if that layer was itself blended or brightened.
+        vec3 previous = backdropColor.rgb;
+        for (int i = 0; i < 4; i++) {
+            int entry = int(blend.a) >> (i * 4);
+            int bgNum = entry & 3;
+            int curPrio = (entry >> 2) & 3;
+            for (int j = 3 - oamsDrawn; j > curPrio; j--) {
+                vec4 obj = sampleObj(j);
+                if (obj.a > 0.1) {
+                    color = obj;
+                    previous = obj.rgb;
+                    currentBgDrawn = 4;
+                }
+                oamsDrawn++;
             }
-            oamsDrawn++;
-        }
-        
-        // Draw the current bg
-        if(sampleBg(bgNum).a > 0.0) {
-            // 3D BG0 uses per-pixel alpha even when it is not selected as a
-            // first target in BLDCNT, as in the default battle animation setup.
+
+            vec4 bg = sampleBg(bgNum);
+            if (bg.a <= 0.0) continue;
             bool is3D = bgNum == 0 && bg0as3d != 0;
             bool secondTarget = ((bldcnt >> (8 + currentBgDrawn)) & 1) != 0;
-            // BG0's 3D alpha blending also applies when the window disables
-            // ordinary color effects (the evolution scene uses that setup).
-            if ((is3D && secondTarget) || (effectsEnabled
-                && (((bldcnt >> 6) & 0x3) == 1) && ((bldcnt >> bgNum & 1) == 1))) {
-                // Alpha Blending Mode. bgNum is Target 1.
-                float alphaA = min(16.0, float(bldalpha & 31)) / 16.0;
-                float alphaB = min(16.0, float((bldalpha >> 8) & 31)) / 16.0;
-                if(bgNum == 0 && bg0as3d != 0) {
-                    alphaA = sampleBg(0).a;
-                    alphaB = 1.0 - alphaA;
-                }
-                if((currentBgDrawn < 4) && (((bldcnt >> (8+currentBgDrawn)) & 1) == 1) ) {
-                    color.r = min(1.0, ((sampleBg(bgNum).r *alphaA) + (sampleBg(currentBgDrawn).r * alphaB)));
-                    color.g = min(1.0, ((sampleBg(bgNum).g *alphaA) + (sampleBg(currentBgDrawn).g * alphaB)));
-                    color.b = min(1.0, ((sampleBg(bgNum).b *alphaA) + (sampleBg(currentBgDrawn).b * alphaB)));
-                    color.a = 1.0;
-                    currentBgDrawn = bgNum;
-                } else if( (currentBgDrawn == 4) && ( ( (bldcnt >> (8+currentBgDrawn)) & 1) == 1) ){
-                    // Alpha blending where the highest OBJ pixel is the target
-                    color.r = min(1.0, ( (sampleBg(bgNum).r *alphaA) + color.r * alphaB) );
-                    color.g = min(1.0, ( (sampleBg(bgNum).g *alphaA) + color.g * alphaB) );
-                    color.b = min(1.0, ( (sampleBg(bgNum).b *alphaA) + color.b * alphaB) );
-                    color.a = 1.0;
-                } else if((currentBgDrawn == 5) && (((bldcnt >> (8+currentBgDrawn)) & 1) == 1)) {
-                    // Alpha blending where the backdrop is the target
-                    color.r = min(1.0, ((sampleBg(bgNum).r *alphaA) + backdropColor.r * alphaB));
-                    color.g = min(1.0, ((sampleBg(bgNum).g *alphaA) + backdropColor.g * alphaB));
-                    color.b = min(1.0, ((sampleBg(bgNum).b *alphaA) + backdropColor.b * alphaB));
-                    color.a = 1.0;
+            int effect = effectsEnabled && (bldcnt & (1 << bgNum)) != 0 ? (bldcnt >> 6) & 3 : 0;
+            // 3D alpha applies even if the window disables ordinary color effects.
+            if ((is3D && secondTarget) || effect == 1) {
+                if (secondTarget) {
+                    float alphaA = is3D ? bg.a : min(16.0, float(bldalpha & 31)) / 16.0;
+                    float alphaB = is3D ? 1.0 - alphaA : min(16.0, float((bldalpha >> 8) & 31)) / 16.0;
+                    color = vec4(min(vec3(1.0), bg.rgb * alphaA + previous * alphaB), 1.0);
                 } else {
-                    color = sampleBg(bgNum);
-                    currentBgDrawn = bgNum;
+                    color = bg;
                 }
-                // The blended background becomes the top layer even when its
-                // second target was an OBJ or the backdrop. Later layers must
-                // blend against it, and the final fallback must not erase it.
-                currentBgDrawn = bgNum;
-            } else if(effectsEnabled && (((bldcnt >> 6) & 0x3) == 2) && ((bldcnt >> bgNum & 1) == 1)) {
-                // Brightness Increase Mode. bgNum is Target 1.
-                float brightFactor = min(16.0, float(bldy & 31)) / 16.0;
-                //color.r = min(1.0, ( sampleBg(bgNum).r + ((1.0 - sampleBg(bgNum).r)*brightFactor)) );
-                //color.g = min(1.0, ( sampleBg(bgNum).g + ((1.0 - sampleBg(bgNum).g)*brightFactor)) );
-                //color.b = min(1.0, ( sampleBg(bgNum).b + ((1.0 - sampleBg(bgNum).b)*brightFactor)) );
-                color.r = sampleBg(bgNum).r + (1.0 - sampleBg(bgNum).r)*brightFactor;
-                color.g = sampleBg(bgNum).g + (1.0 - sampleBg(bgNum).g)*brightFactor;
-                color.b = sampleBg(bgNum).b + (1.0 - sampleBg(bgNum).b)*brightFactor;
-                color.a = 1.0;
-                currentBgDrawn = bgNum;
-            } else if(effectsEnabled && (((bldcnt >> 6) & 0x3) == 3) && ((bldcnt >> bgNum & 1) == 1)) {
-                // Brightness Decrease Mode. bgNum is Target 1.
-                float brightFactor = min(16.0, float(bldy & 31)) / 16.0;
-                color.r = max(0.0, ( sampleBg(bgNum).r - ((sampleBg(bgNum).r)*brightFactor)) );
-                color.g = max(0.0, ( sampleBg(bgNum).g - ((sampleBg(bgNum).g)*brightFactor)) );
-                color.b = max(0.0, ( sampleBg(bgNum).b - ((sampleBg(bgNum).b)*brightFactor)) );
-                color.a = 1.0;
-                currentBgDrawn = bgNum;
+            } else if (effect == 2) {
+                float factor = min(16.0, float(bldy & 31)) / 16.0;
+                color = vec4(bg.rgb + (1.0 - bg.rgb) * factor, 1.0);
+            } else if (effect == 3) {
+                float factor = min(16.0, float(bldy & 31)) / 16.0;
+                color = vec4(max(vec3(0.0), bg.rgb - bg.rgb * factor), 1.0);
             } else {
-                color.rgb = sampleBg(bgNum).rgb;
-                color.a = 1.0;
-                currentBgDrawn = bgNum;
+                color = vec4(bg.rgb, 1.0);
+            }
+            previous = bg.rgb;
+            currentBgDrawn = bgNum;
+        }
+        for (int i = 3 - oamsDrawn; i >= 0; i--) {
+            vec4 obj = sampleObj(i);
+            if (obj.a > 0.1) {
+                color = obj;
+                currentBgDrawn = 4;
             }
         }
-    }
-    //Draw the remaining objs
-    for(int i=3-oamsDrawn; i>=0; i--) {
-        if(sampleObj(i).a > 0.1) {
-            color = sampleObj(i);
-            currentBgDrawn = 4;
+        if (currentBgDrawn == 5) {
+            color = wideTrainerBanner && fieldWidth == 256.0 && outside ? vec4(0.0, 0.0, 0.0, 1.0) : backdropColor;
         }
-    }
-    if(currentBgDrawn == 5) {
-        color = wideTrainerBanner && fieldWidth == 256.0 && outside ? vec4(0.0, 0.0, 0.0, 1.0) : backdropColor;
-    }
-    
     } // End scene composition; master brightness also affects the filler.
     // Reduce the pre-fade color; presentation applies master brightness once.
     if (averagePass) {

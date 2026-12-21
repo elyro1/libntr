@@ -6,6 +6,9 @@
 #include <initializer_list>
 extern "C" {
 extern volatile uint32_t s_reg_GX_DISPCNT;
+extern volatile uint16_t s_reg_GX_POWCNT;
+extern volatile uint16_t s_reg_G2_BG0CNT, s_reg_G2_BG1CNT, s_reg_G2_BG2CNT, s_reg_G2_BG3CNT;
+int MIi_HBlankDmaWritesTo(const volatile void *) { return 0; }
 extern volatile uint16_t s_reg_G2_MOSAIC;
 extern unsigned char s_HW_OBJ_VRAM[];
 extern unsigned char s_HW_OAM[];
@@ -20,6 +23,10 @@ unsigned char s_SIM_DBG_OAMenable=1,s_SIM_DBG_OAMSenable=1;
 unsigned char s_mosaicTable[16][256];
 int s_SIM_GXSubBgExtPltt=0,s_SIM_GXBgExtPltt=0;
 void G2SIM_DrawOBJ(uint32_t,uint8_t,int,int);
+uint32_t G2SIM_ObjPriorities(int);
+void G2SIM_CaptureScanline(uint32_t);
+const uint16_t *G2SIM_GetScanlineBlend(int);
+const uint8_t *G2SIM_GetWindowMasks(int);
 int G2SIM_HasFieldSprites();
 static void check(bool ok,const char *message) { if(!ok){std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1);} }
 static void sprite(int x,bool affine) {
@@ -34,7 +41,37 @@ static void sprite(int x,bool affine) {
  std::memset(s_FieldSpriteLine,0,448*4);
 }
 int main(){
+ // Exercise every priority combination, including ties and changes between lines.
+ s_reg_GX_POWCNT=0x8000;
+ for(unsigned bits=0;bits<256;bits++) {
+  s_reg_G2_BG0CNT=bits;
+  s_reg_G2_BG1CNT=bits>>2;
+  s_reg_G2_BG2CNT=bits>>4;
+  s_reg_G2_BG3CNT=bits>>6;
+  unsigned line=bits%192, row=383-line;
+  G2SIM_CaptureScanline(line);
+  unsigned order=G2SIM_GetScanlineBlend(0)[row*4+3];
+  for(int priority=3;priority>=0;priority--) {
+   for(int bg=3;bg>=0;bg--) {
+    if(int((bits>>(2*bg))&3)!=priority) continue;
+    check(int(order&15)==4*priority+bg,"back-to-front scanline order");
+    order>>=4;
+   }
+  }
+  const auto *mask=G2SIM_GetWindowMasks(0)+row*448*2;
+  check(mask[0]==63 && mask[447*2]==63,"no-window mask across both edges");
+ }
+ sprite(0,false);
+ check(G2SIM_ObjPriorities(0)==0,"disabled OBJ engine");
  s_reg_GX_DISPCNT=0x1010;
+ check(G2SIM_ObjPriorities(0)==1,"one active priority");
+ auto *entries=reinterpret_cast<uint16_t *>(s_HW_OAM);
+ entries[0]=0x200;
+ entries[4]=0x300;
+ entries[6]=3<<10;
+ check(G2SIM_ObjPriorities(0)==8,"hidden sprite and double-size affine sprite");
+ entries[4]=0x200;
+ check(G2SIM_ObjPriorities(0)==0,"last sprite hidden");
  SIM_SetFieldWideSpriteRange(1024,2048,1);
  check(G2SIM_HasFieldSprites(),"registration");
  sprite(240,false);

@@ -45,10 +45,19 @@ private:
         }
     }
 
-    void Pass(int mode, GLuint source, int sourceWidth, int sourceHeight, int target, int taps)
+    void Pass(int mode, GLuint source, int sourceWidth, int sourceHeight, int target, int taps, bool topScreen = false)
     {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[target]);
-        glViewport(0, 0, widths[target], heights[target]);
+        if (mode == 0) {
+            // Keep the original dark padding across the screen boundary so the
+            // low-resolution blur has the same falloff at the edge.
+            const GLfloat clear[] = { 0, 0, 0, 0 };
+            glClearBufferfv(GL_COLOR, 0, clear);
+            const int height = heights[0] / 2;
+            glViewport(0, topScreen ? height : 0, widths[0], height);
+        } else {
+            glViewport(0, 0, widths[target], heights[target]);
+        }
         glBindTexture(GL_TEXTURE_2D, source);
         glProgramUniform1i(program, modeLocation, mode);
         glProgramUniform2f(program, texelLocation, 1.0f / sourceWidth, 1.0f / sourceHeight);
@@ -96,7 +105,7 @@ public:
         glGenVertexArrays(1, &vertexArray);
     }
 
-    // nativeWidth/nativeHeight cover the whole 3D target in DS pixels.
+    // The blur chain covers both screens at native resolution.
     void Resize(int nativeWidth, int nativeHeight, int scale)
     {
         Destroy();
@@ -134,7 +143,7 @@ public:
     }
 
     // Uses texture unit 0 and restores every state it changes.
-    void Run(GLuint emission, int emissionWidth, int emissionHeight)
+    void Run(GLuint emission, int emissionWidth, int emissionHeight, bool topScreen)
     {
         if (!Ready()) {
             return;
@@ -171,7 +180,7 @@ public:
         // each cover 2x2 source texels, so ratio/2 taps per axis suffice.
         float ratio = (float)emissionWidth / widths[0];
         int taps = (int)std::ceil(ratio / 2);
-        Pass(0, emission, emissionWidth, emissionHeight, 0, taps < 1 ? 1 : taps);
+        Pass(0, emission, emissionWidth, emissionHeight, 0, taps < 1 ? 1 : taps, topScreen);
         for (int i = 1; i < kLevels; i++) {
             Pass(1, textures[i - 1], widths[i - 1], heights[i - 1], i, 1);
         }

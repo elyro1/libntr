@@ -1,4 +1,5 @@
 #include <nitro.h>
+#include <algorithm>
 #include <simulator/sim.h>
 #include "sim_g2.h"
 #include "sim_window.h"
@@ -13,7 +14,6 @@
 #endif
 
 // TODO: Move more of these in here as statics
-extern u8 bgtex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
 extern u8 bg0tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
 extern u8 bg1tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
 extern u8 bg2tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
@@ -67,7 +67,7 @@ static s32 SignExtendAffineReference(u32 value) {
 // RG: rectangular/outside mask and OBJ-inside mask. Include widescreen sides.
 static u8 s_WindowMasks[2][SIM_NDS_SCREEN_HEIGHT * 2 * SIM_FIELD_SPRITE_WIDTH * 2];
 static u32 s_ScanlineOffsets[2][SIM_NDS_SCREEN_HEIGHT][4];
-// RGBA16UI: BLDCNT, BLDALPHA, BLDY, packed BG priorities.
+// RGBA16UI: BLDCNT, BLDALPHA, BLDY, four (priority, BG number) nibbles.
 static u16 s_ScanlineBlend[2][SIM_NDS_SCREEN_HEIGHT * 2 * 4];
 
 const u8 *G2SIM_GetWindowMasks(BOOL isSub) { return s_WindowMasks[isSub]; }
@@ -86,9 +86,14 @@ void G2SIM_CaptureScanline(u32 line) {
     const bool top = (s_reg_GX_POWCNT >> 15) ? !engine : engine;
     const u32 row = (top ? 383 : 191) - line;
     u8 *mask = &s_WindowMasks[engine][row * SIM_FIELD_SPRITE_WIDTH * 2];
-    for (int x = 0; x < SIM_FIELD_SPRITE_WIDTH; x++) {
-      mask[2 * x] = SIM_WindowMask(state, x - (SIM_FIELD_SPRITE_WIDTH - 256) / 2, line);
-      mask[2 * x + 1] = (state.outside >> 8) & 0x3f;
+    if (!(state.display & 0xe000)) {
+      // No windows: every layer is visible and the OBJ override is unused.
+      memset(mask, 0x3f, SIM_FIELD_SPRITE_WIDTH * 2);
+    } else {
+      for (int x = 0; x < SIM_FIELD_SPRITE_WIDTH; x++) {
+        mask[2 * x] = SIM_WindowMask(state, x - (SIM_FIELD_SPRITE_WIDTH - 256) / 2, line);
+        mask[2 * x + 1] = (state.outside >> 8) & 0x3f;
+      }
     }
     u16 *blend = &s_ScanlineBlend[engine][row * 4];
     blend[0] = engine ? s_reg_G2S_DB_BLDCNT : s_reg_G2_BLDCNT;
@@ -139,11 +144,14 @@ void G2SIM_CaptureScanline(u32 line) {
       s_AffineX[engine][bg] += affine.b;
       s_AffineY[engine][bg] += affine.d;
     }
-    blend[3] = 0;
+    // Sort once per scanline. At equal priority the lower BG number is in front.
+    u16 order[4];
     for (int bg = 0; bg < 4; bg++) {
-      blend[3] |= (controls[bg] & 3) << (bg * 2);
+      order[bg] = ((controls[bg] & 3) << 2) | bg;
       s_ScanlineOffsets[engine][line][bg] = offsets[bg];
     }
+    std::sort(order, order + 4);
+    blend[3] = (order[0] << 12) | (order[1] << 8) | (order[2] << 4) | order[3];
   }
 }
 
@@ -181,6 +189,9 @@ void G2SIM_DrawBG(u8 bgNum, u8 bgMode, u8 bg03D, u8 isSub) {
       return;
     }
   }
+
+  u8 *bgTexBuf = isSub ? bgsTexTable[bgNum] : bgTexTable[bgNum];
+  memset(bgTexBuf, 0, sizeof(bg0tex));
 
   switch (bgNum) {
   case 0:
@@ -329,13 +340,6 @@ void G2SIM_DrawBG(u8 bgNum, u8 bgMode, u8 bg03D, u8 isSub) {
     break;
   }
 
-  u8 *bgTexBuf;
-  if (isSub) {
-    bgTexBuf = bgsTexTable[bgNum];
-  } else {
-    bgTexBuf = bgTexTable[bgNum];
-  }
-
   glActiveTexture(GL_TEXTURE0 + s_bgTexUnits[bgNum]);
   glBindTexture(GL_TEXTURE_2D, s_bgTextureId[bgNum]);
 
@@ -431,6 +435,18 @@ extern "C" void SIM_SetObjExtension(int firstOam, u32 charOffset) {
 
 static inline bool G2SIM_IsObjExt(u32 num, u8 isSub) {
   return !isSub && (!s_FieldSpriteDraw || s_WideObjAll) && (int)num >= s_ObjExtFirstOam;
+}
+
+u32 G2SIM_ObjPriorities(BOOL isSub) {
+  const u32 dispcnt = isSub ? s_reg_GXS_DB_DISPCNT : s_reg_GX_DISPCNT;
+  if (!(dispcnt & 0x1000) || !(isSub ? s_SIM_DBG_OAMSenable : s_SIM_DBG_OAMenable)) return 0;
+  const u16 *oam = (const u16 *)(isSub ? s_HW_DB_OAM : s_HW_OAM);
+  u32 mask = 0;
+  for (int i = 0; i < 128; i++, oam += 4) {
+    // Bit 9 hides a normal sprite but doubles an affine sprite's bounds.
+    if ((oam[0] & 0x300) != 0x200) mask |= 1u << ((oam[2] >> 10) & 3);
+  }
+  return mask;
 }
 
 void G2SIM_DrawOBJ(u32 line, u8 isSub, int bgnum, BOOL fieldOnly) {

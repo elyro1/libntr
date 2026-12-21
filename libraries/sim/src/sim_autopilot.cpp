@@ -76,6 +76,14 @@ void PushKey(SDL_Keycode key, bool down) {
 
 } // namespace
 
+// SDL_PushEvent sends key events but does not update SDL_GetKeyboardState.
+extern "C" bool SIM_Autopilot_KeyHeld(SDL_Keycode key) {
+    for (const HeldKey &held : sHeld) {
+        if (held.key == key) return true;
+    }
+    return false;
+}
+
 // Called once per rendered frame, before the frame's events are read
 extern "C" void SIM_Autopilot_Frame(void) {
     if (!sLoaded) {

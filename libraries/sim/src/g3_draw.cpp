@@ -888,25 +888,33 @@ static G3Texture *G3SIM_AcquireTexture() {
         default: SIM_assert_always(); return nullptr;
         }
         SIM_assert(vramTex != nullptr);
-        // Content validation remains the correctness fallback for every direct,
-        // physical and extended VRAM write. Metadata is part of the identity;
-        // CRC matches are verified byte-for-byte, including palette changes.
-        u64 key = ((u64)SIM_crc32buf(vramTex, sourceSize) << 32) |
-                   (paletteSize ? SIM_crc32buf(vramPltt, paletteSize) : 0);
-        auto matches = sGPUTextures.equal_range(key);
-        for (auto i = matches.first; i != matches.second; ++i) {
-            G3Texture *entry = i->second;
-            if (entry->width == s_texImageParam.textureSSize && entry->height == s_texImageParam.textureTSize &&
-                entry->format == s_texImageParam.textureFormat && entry->color0 == s_texImageParam.color0 &&
-                entry->source.size() == sourceSize && entry->palette.size() == paletteSize &&
-                !memcmp(entry->source.data(), vramTex, sourceSize) &&
-                (!paletteSize || !memcmp(entry->palette.data(), vramPltt, paletteSize))) {
-                texture = entry;
-                SIM_ProfileAdd(SIM_PROFILE_TEXTURE_HITS, 1);
-                break;
+        // A VRAM address hints at a content key, never a texture pointer.
+        // Validate every byte even on a hit: the game can write VRAM directly.
+        static u64 recentKeys[4096];
+        u64 &key = recentKeys[((s_texImageParam.textureOffset >> 5) ^ (s_texPlttBase >> 3)) & 4095];
+        auto findTexture = [&](u64 candidate) -> G3Texture * {
+            const auto matches = sGPUTextures.equal_range(candidate);
+            for (auto i = matches.first; i != matches.second; ++i) {
+                G3Texture *entry = i->second;
+                if (entry->width == s_texImageParam.textureSSize && entry->height == s_texImageParam.textureTSize &&
+                    entry->format == s_texImageParam.textureFormat && entry->color0 == s_texImageParam.color0 &&
+                    entry->source.size() == sourceSize && entry->palette.size() == paletteSize &&
+                    !memcmp(entry->source.data(), vramTex, sourceSize) &&
+                    (!paletteSize || !memcmp(entry->palette.data(), vramPltt, paletteSize))) {
+                    return entry;
+                }
             }
-        }
+            return nullptr;
+        };
+        texture = findTexture(key);
         if (!texture) {
+            key = ((u64)SIM_crc32buf(vramTex, sourceSize) << 32) |
+                  (paletteSize ? SIM_crc32buf(vramPltt, paletteSize) : 0);
+            texture = findTexture(key);
+        }
+        if (texture) {
+            SIM_ProfileAdd(SIM_PROFILE_TEXTURE_HITS, 1);
+        } else {
             texture = new G3Texture;
             texture->width = s_texImageParam.textureSSize;
             texture->height = s_texImageParam.textureTSize;

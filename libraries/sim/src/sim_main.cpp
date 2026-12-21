@@ -248,15 +248,18 @@ extern "C" u32 SIM_DecodeTextureAddress(u32 *parameter) {
 static constexpr u64 sNormalFrameBudgetNs = 16600000;
 static float sEffectiveSpeed = 1.0f;
 
+extern "C" bool SIM_Autopilot_KeyHeld(SDL_Keycode key);
+
 static void UpdateFastForward(SDL_Window *gameWindow) {
   const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-  const SDL_Scancode fastForwardKey = SDL_GetScancodeFromKey(s_SIM_config.padSettings.fastForwardKey);
-  sFastForwardActive = SDL_GetKeyboardFocus() == gameWindow &&
+  const SDL_Keycode key = s_SIM_config.padSettings.fastForwardKey;
+  const SDL_Scancode fastForwardKey = SDL_GetScancodeFromKey(key);
+  sFastForwardActive = fastForwardKey != SDL_SCANCODE_UNKNOWN &&
                        !SIM::GUI::IsEnabled() &&
                        !ImGui::GetIO().WantCaptureKeyboard &&
                        !SIM::GUI::IsGameLogicPaused() &&
-                       fastForwardKey != SDL_SCANCODE_UNKNOWN &&
-                       keys[fastForwardKey];
+                       ((SDL_GetKeyboardFocus() == gameWindow && keys[fastForwardKey]) ||
+                        SIM_Autopilot_KeyHeld(key));
   sEffectiveSpeed = sFastForwardActive
       ? SIM_Config_ValidateFastForwardMultiplier(s_SIM_config.fastForwardMultiplier)
       : 1.0f;
@@ -350,7 +353,6 @@ static void BeginGPUProfile() {
 static constexpr auto SteamDeckWidth = 1280;
 static constexpr auto SteamDeckHeight = 800;
 
-u8 bgtex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
 u8 bg0tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
 u8 bg1tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
 u8 bg2tex[4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2];
@@ -751,8 +753,7 @@ static void ApplyPendingInternalResolution() {
   GLint maxTextureSize, maxRenderbufferSize;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
   glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRenderbufferSize);
-  const u32 maxDimension = s_MaxViewWidth > SIM_NDS_SCREEN_HEIGHT * 2
-      ? s_MaxViewWidth : SIM_NDS_SCREEN_HEIGHT * 2;
+  const u32 maxDimension = s_MaxViewWidth > SIM_NDS_SCREEN_HEIGHT ? s_MaxViewWidth : SIM_NDS_SCREEN_HEIGHT;
   if (maxDimension * scale > (u32)maxTextureSize ||
       maxDimension * scale > (u32)maxRenderbufferSize) return;
   GLint texture, renderbuffer, activeTexture;
@@ -763,11 +764,11 @@ static void ApplyPendingInternalResolution() {
   for (GLuint id : {g3RenderTextureId, g3FogTextureId, g3EmissionTextureId}) {
     glBindTexture(GL_TEXTURE_2D, id);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, s_MaxViewWidth * scale,
-                 SIM_NDS_SCREEN_HEIGHT * 2 * scale, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                 SIM_NDS_SCREEN_HEIGHT * scale, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   }
   glBindRenderbuffer(GL_RENDERBUFFER, g3RenderBufferId);
   glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8,
-      s_MaxViewWidth * scale, SIM_NDS_SCREEN_HEIGHT * 2 * scale);
+      s_MaxViewWidth * scale, SIM_NDS_SCREEN_HEIGHT * scale);
   // New storage has undefined contents; initialize every color attachment and
   // the depth/stencil buffer before the game starts the next 3D frame.
   GLint framebuffer, stencilMask;
@@ -798,7 +799,7 @@ static void ApplyPendingInternalResolution() {
 static void ApplyPending3DAntialiasing(bool resolutionChanged) {
   if (!resolutionChanged && sAntialiasRequested == sAntialiasApplied) return;
   s3DTarget.Resize(s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-      SIM_NDS_SCREEN_HEIGHT * 2 * s_SIM_config.internalResolutionScale, sAntialiasRequested);
+      SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale, sAntialiasRequested);
   sAntialiasApplied = sAntialiasRequested;
 }
 
@@ -1033,7 +1034,7 @@ void *SIM_RenderInit(void *arg) {
   GenerateTexture(objWindowTextureId, SIM_NDS_SCREEN_WIDTH,
                   SIM_NDS_SCREEN_HEIGHT * 2);
 
-  // 3D Framebuffer render texture
+  // Only the main engine draws 3D. Screen placement happens in the compositor.
   glGenFramebuffers(1, &g3FrameBuffer);
   glBindFramebuffer(GL_FRAMEBUFFER, g3FrameBuffer);
   glGenTextures(1, &g3RenderTextureId);
@@ -1041,12 +1042,17 @@ void *SIM_RenderInit(void *arg) {
   glBindTexture(GL_TEXTURE_2D, g3RenderTextureId);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
                s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-               SIM_NDS_SCREEN_HEIGHT * 2 * s_SIM_config.internalResolutionScale,
+               SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale,
                0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  // The rows beyond the screen used to sample the empty half of the texture.
+#ifdef SDK_BUILD_NX
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#else
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+#endif
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                          g3RenderTextureId, 0);
   // Keep each pixel's fog state separate from the blended scene color.
@@ -1054,7 +1060,7 @@ void *SIM_RenderInit(void *arg) {
   glBindTexture(GL_TEXTURE_2D, g3FogTextureId);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
                s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-               SIM_NDS_SCREEN_HEIGHT * 2 * s_SIM_config.internalResolutionScale,
+               SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale,
                0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1067,7 +1073,7 @@ void *SIM_RenderInit(void *arg) {
   glBindTexture(GL_TEXTURE_2D, g3EmissionTextureId);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
                s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-               SIM_NDS_SCREEN_HEIGHT * 2 * s_SIM_config.internalResolutionScale,
+               SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale,
                0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1082,7 +1088,7 @@ void *SIM_RenderInit(void *arg) {
   glRenderbufferStorage(
       GL_RENDERBUFFER, GL_DEPTH24_STENCIL8,
       s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-      SIM_NDS_SCREEN_HEIGHT * 2 * s_SIM_config.internalResolutionScale);
+      SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale);
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                             GL_RENDERBUFFER, g3RenderBufferId);
 
@@ -1172,7 +1178,7 @@ void *SIM_RenderInit(void *arg) {
   CompileFragmentShader(g2FragmentShader, SIM::G2FragmentShader);
   LinkShader(g2shaderProgramID, g2VertexShader, g2FragmentShader);
 
-  sFieldCoverage.Init(SIM::BloomVertexShader, SIM::FieldCoverageFragmentShader, s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT * 2);
+  sFieldCoverage.Init(SIM::BloomVertexShader, SIM::FieldCoverageFragmentShader, s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT);
   sBloom.Init(SIM::BloomVertexShader, SIM::BloomFragmentShader);
   sBloom.Resize(s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT * 2, s_SIM_config.internalResolutionScale);
   glUseProgram(g2shaderProgramID);
@@ -1295,16 +1301,6 @@ static void DrawEngine(BOOL isSub) {
   backdropColor =
       isSub ? *(u16 *)&s_HW_DB_BG_PLTT[0] : *(u16 *)&s_HW_BG_PLTT[0];
   SIM_u16ToRGB(backdropColor, &backdropR, &backdropG, &backdropB);
-  float backdropVec[4];
-
-  backdropVec[0] = (float)backdropR / 255.0f;
-  backdropVec[1] = (float)backdropG / 255.0f;
-  backdropVec[2] = (float)backdropB / 255.0f;
-  backdropVec[3] = 1.0f;
-
-  glUniform1fv(glGetUniformLocation(g2shaderProgramID, "backdropColor"), 4,
-               backdropVec);
-
   glProgramUniform4f(g2shaderProgramID,
                      glGetUniformLocation(g2shaderProgramID, "backdropColor"),
                      (float)backdropR / 255.0f, (float)backdropG / 255.0f,
@@ -1356,46 +1352,21 @@ static void DrawEngine(BOOL isSub) {
     glBindTexture(GL_TEXTURE_2D, dummyScreenTextureId);
   }
 
-  // Draw the Sprites
-  if (isSub) {
-    memset(oam0sTex, 0, sizeof(oam0sTex));
-    memset(oam1sTex, 0, sizeof(oam1sTex));
-    memset(oam2sTex, 0, sizeof(oam2sTex));
-    memset(oam3sTex, 0, sizeof(oam3sTex));
-    memset(objWindowsTex, 0, sizeof(objWindowsTex));
-  } else {
-    memset(oam0Tex, 0, sizeof(oam0Tex));
-    memset(oam1Tex, 0, sizeof(oam1Tex));
-    memset(oam2Tex, 0, sizeof(oam2Tex));
-    memset(oam3Tex, 0, sizeof(oam3Tex));
-    memset(objWindowTex, 0, sizeof(objWindowTex));
-  }
-
-  for (int i = 0; i < SIM_NDS_SCREEN_HEIGHT; i++) {
-    for (int bgnum = 0x0C00; bgnum >= 0x0000; bgnum -= 0x0400) {
-      memset(OBJLine, 0, sizeof(OBJLine));
-      memset(OBJWindow, 0, sizeof(OBJWindow));
-      G2SIM_DrawOBJ(i, isSub, bgnum, FALSE);
-      u8 *pixelBuf;
-      u8 *objWindowBuf = isSub ? objWindowsTex : objWindowTex;
-      switch (bgnum) {
-      case 0xC00:
-        pixelBuf = isSub ? oam3sTex : oam3Tex;
-        break;
-      case 0x800:
-        pixelBuf = isSub ? oam2sTex : oam2Tex;
-        break;
-      case 0x400:
-        pixelBuf = isSub ? oam1sTex : oam1Tex;
-        break;
-      case 0x000:
-        pixelBuf = isSub ? oam0sTex : oam0Tex;
-        break;
-      default:
-        // Invalid case
-        pixelBuf = NULL;
-        break;
-      }
+  const u32 objPriorities = G2SIM_ObjPriorities(isSub);
+  glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "objPriorities"), objPriorities);
+  u8 *const mainObj[] = {oam0Tex, oam1Tex, oam2Tex, oam3Tex};
+  u8 *const subObj[] = {oam0sTex, oam1sTex, oam2sTex, oam3sTex};
+  u8 *const *obj = isSub ? subObj : mainObj;
+  u8 *objWindowBuf = isSub ? objWindowsTex : objWindowTex;
+  memset(objWindowBuf, 0, sizeof(objWindowTex));
+  for (int priority = 3; priority >= 0; priority--) {
+    if (!(objPriorities & (1u << priority))) continue;
+    u8 *pixelBuf = obj[priority];
+    memset(pixelBuf, 0, sizeof(oam0Tex));
+    for (int i = 0; i < SIM_NDS_SCREEN_HEIGHT; i++) {
+      memset(OBJLine[isSub], 0, sizeof(OBJLine[isSub]));
+      memset(OBJWindow[isSub], 0, sizeof(OBJWindow[isSub]));
+      G2SIM_DrawOBJ(i, isSub, priority << 10, FALSE);
       u8 r;
       u8 g;
       u8 b;
@@ -1430,6 +1401,7 @@ static void DrawEngine(BOOL isSub) {
     glBindTexture(GL_TEXTURE_2D_ARRAY, s_FieldParticlesTexture);
     G2SIM_SetWideObjAll(TRUE);
     for (int priority = 0; priority < 4; priority++) {
+      if (!(objPriorities & (1u << priority))) continue;
       memset(s_FieldParticlesPixels, 0, sizeof(s_FieldParticlesPixels));
       for (int line = 0; line < SIM_NDS_SCREEN_HEIGHT; line++) {
         memset(s_FieldSpriteLine, 0, sizeof(u32) * SIM_FIELD_SPRITE_WIDTH);
@@ -1457,6 +1429,7 @@ static void DrawEngine(BOOL isSub) {
     const bool extendEdges = G2SIM_HasFieldSpriteEdges();
     const int nativeLeft = (SIM_FIELD_SPRITE_WIDTH - SIM_NDS_SCREEN_WIDTH) / 2;
     for (int priority = 0; priority < 4; priority++) {
+      if (!(objPriorities & (1u << priority))) continue;
       memset(s_FieldParticlesPixels, 0, sizeof(s_FieldParticlesPixels));
       for (int line = 0; line < SIM_NDS_SCREEN_HEIGHT; line++) {
         memset(s_FieldSpriteLine, 0, sizeof(u32) * SIM_FIELD_SPRITE_WIDTH);
@@ -1552,6 +1525,7 @@ static void DrawEngine(BOOL isSub) {
   for (int i = 0; i < 4; i++) {
     u8 curBgNum = bgOrder[i];
 
+    if (curBgNum == 0 && bg0as3d) continue; // Bound directly to the 3D target below.
     if (bgEnabled[bgOrder[i]]) {
       G2SIM_DrawBG(bgOrder[i], bgMode, bg0as3d, isSub);
       if (wideUI && G2SIM_DrawBGWideHalf(curBgNum, bgMode, bg0as3d, s_WideBgHalf)) {
@@ -1580,32 +1554,12 @@ static void DrawEngine(BOOL isSub) {
   glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "wideTrainerBanner"), wideTrainerBanner);
   glProgramUniform1i(g2shaderProgramID, glGetUniformLocation(g2shaderProgramID, "wideBgMask"), wideBgMask);
 
-  // write all OAMs to the textures based on their priorities
   for (int i = 0; i < 4; i++) {
+    if (!(objPriorities & (1u << i))) continue;
     glActiveTexture(GL_TEXTURE0 + s_objTexUnits[i]);
     glBindTexture(GL_TEXTURE_2D, s_objTextureId[i]);
-    void *oamPixelBuf;
-    switch (i) {
-    case 0:
-      oamPixelBuf = isSub ? oam0sTex : oam0Tex;
-      break;
-    case 1:
-      oamPixelBuf = isSub ? oam1sTex : oam1Tex;
-      break;
-    case 2:
-      oamPixelBuf = isSub ? oam2sTex : oam2Tex;
-      break;
-    case 3:
-      oamPixelBuf = isSub ? oam3sTex : oam3Tex;
-      break;
-    default:
-      // invalid
-      oamPixelBuf = NULL;
-      break;
-    }
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SIM_NDS_SCREEN_WIDTH,
-                    SIM_NDS_SCREEN_HEIGHT * 2, GL_RGBA, GL_UNSIGNED_BYTE,
-                    (void *)oamPixelBuf);
+                    SIM_NDS_SCREEN_HEIGHT * 2, GL_RGBA, GL_UNSIGNED_BYTE, obj[i]);
   }
 
   glActiveTexture(GL_TEXTURE0 + s_bgTexUnits[0]);
@@ -1637,7 +1591,6 @@ static void DrawEngine(BOOL isSub) {
   // Setup the OBJWindow texture
   glActiveTexture(GL_TEXTURE0 + s_objWindowTexUnit);
   glBindTexture(GL_TEXTURE_2D, objWindowTextureId);
-  u8 *objWindowBuf = isSub ? objWindowsTex : objWindowTex;
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SIM_NDS_SCREEN_WIDTH,
                   SIM_NDS_SCREEN_HEIGHT * 2, GL_RGBA, GL_UNSIGNED_BYTE,
                   (void *)objWindowBuf);
@@ -1859,8 +1812,7 @@ static void Set3DViewport() {
   const int shift = width == SIM_NDS_SCREEN_WIDTH && WideUIActive() ? s_WideUI3DOffset : 0;
   glProgramUniform1f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "clipScaleX"),
                      wide3D ? (float)SIM_NDS_SCREEN_WIDTH / width : 1.0f);
-  glViewport(((s_MaxViewWidth - width) / 2 + shift) * scale,
-             (s_reg_GX_POWCNT >> 15) ? SIM_NDS_SCREEN_HEIGHT * scale : 0,
+  glViewport(((s_MaxViewWidth - width) / 2 + shift) * scale, 0,
              width * scale, SIM_NDS_SCREEN_HEIGHT * scale);
 }
 
@@ -2024,7 +1976,7 @@ void *SIM_Render(void *arg) {
   sBloomApplied = sBloom.Ready() ? sBloomRequested : 0;
   if (sBloomApplied > 0) {
     sBloom.Run(g3EmissionTextureId, s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-        SIM_NDS_SCREEN_HEIGHT * 2 * s_SIM_config.internalResolutionScale);
+        SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale, s_reg_GX_POWCNT >> 15);
   }
   // At large internal resolutions, average the supersampled world instead of
   // selecting just four source texels. This also smooths edges when the MSAA
@@ -2392,25 +2344,6 @@ void *SIM_Render(void *arg) {
     if (SIM::GUI::ConsumeInputReset()) ReleaseGameplayInput();
     UpdateFastForward(window);
 
-    memset(bgtex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg0tex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg1tex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg2tex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg3tex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg0stex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg1stex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg2stex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-    memset(bg3stex, 0,
-           sizeof(u8) * 4 * SIM_NDS_SCREEN_WIDTH * SIM_NDS_SCREEN_HEIGHT * 2);
-
     // HBlank prepares the registers for the next scanline. Capture both
     // engines before each callback, with real VCOUNT and HBlank status.
     const u16 savedDisplayStatus = s_reg_GX_DISPSTAT;
@@ -2505,9 +2438,6 @@ void *SIM_Render(void *arg) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
     s_curPolygonAttr.alpha = 1.0f;
-
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
 
     SIM_Crash_Heartbeat();
   } while (SIM::GUI::IsGameLogicPaused());

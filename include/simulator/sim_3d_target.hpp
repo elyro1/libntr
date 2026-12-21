@@ -54,11 +54,10 @@ public:
         GLint maxSamples = 0;
         glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
         int samples = maxSamples < 4 ? maxSamples : 4;
-        // Avoid multi-gigabyte targets at the 20x resolution setting. The
-        // budget was 256 MiB for three attachments; scale it per attachment
-        // so the emission buffer does not reduce the available sample count.
+        // Halve the old two-screen MSAA budget along with the target height.
+        // Keep the same sample count at each resolution.
         const unsigned long long bytes = (unsigned long long)w * h * 4 * (kColors + 1);
-        while (samples >= 2 && bytes * samples * 3 > (kColors + 1) * 256ull * 1024 * 1024) {
+        while (samples >= 2 && bytes * samples * 3 > (kColors + 1) * 128ull * 1024 * 1024) {
             samples /= 2;
         }
         if (enabled && samples >= 2) {
