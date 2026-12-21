@@ -67,8 +67,8 @@ uniform vec2 arenaDepth;
 uniform vec4 arenaShadow[16];
 uniform int arenaShadowCount;
 smooth in vec2 fragTexCoord;
-noperspective in vec4 fragInColor;
-noperspective in vec4 coords;
+smooth in vec4 weightedColor;
+smooth in float colorWeight;
 layout (location = 0) out vec4 color;
 layout (location = 1) out vec4 fogData;
 // Light emitted by this pixel, blended like color so nearer surfaces occlude it.
@@ -665,6 +665,7 @@ void main()
         world = worldFromClip * vec3(ndc * w, w) + worldFromClipOffset;
     }
     float fogDepth = depth * 2.0 - 1.0;
+    vec4 fragInColor = weightedColor / colorWeight;
     vec4 shadedColor;
     vec4 texel = vec4(1.0);
     // Scenery cards carry their tile index in the floor UVs. Only the
@@ -1454,9 +1455,6 @@ void main()
     emission = vec4(emitted * fieldEmissionWeight, fieldEffectMode == 7 ? 0.0 : shadedColor.a);
     fogData = vec4(0.0);
     if(useFog == 1) {
-        float fog_maxdist = 1.0;
-        float fog_mindist = 0.5;
-        float dist = length(coords.xyz);
         float fogFactor = 0.0;
         if(fogDepth < fogDepthBoundary[0]) {
             

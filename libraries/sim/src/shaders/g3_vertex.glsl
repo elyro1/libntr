@@ -8,8 +8,8 @@ layout (location = 3) in vec3 inDepthPlane;
 flat out vec3 depthPlane;
 
 smooth out vec2 fragTexCoord;
-noperspective out vec4 fragInColor;
-noperspective out vec4 coords;
+smooth out vec4 weightedColor;
+smooth out float colorWeight;
 // SIM_SetWideUI3D: < 1 shows more of the scene on the sides of a wide view
 // at native scale (0 means unset: 1).
 uniform float clipScaleX;
@@ -20,9 +20,11 @@ void main()
     // for perspective-correct UVs while retaining the emulated depth value.
     gl_Position = vec4(position.xyz * position.w, position.w);
     if (clipScaleX > 0.0) gl_Position.x *= clipScaleX;
-    coords = vec4(position.x, position.y, position.z, 1.0);
     depthPlane = inDepthPlane;
     fragTexCoord = vec2(texCoord.x, texCoord.y);
-    fragInColor = inColor;
+    // Keep color screen-linear without noperspective, which can produce NaNs
+    // on llvmpipe when a triangle is clipped against two viewport edges.
+    weightedColor = inColor * position.w;
+    colorWeight = position.w;
 }
 )""
