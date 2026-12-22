@@ -162,7 +162,10 @@ static bool WideUIActive() {
 // the native screen with its side border.
 static float PresentedWidth() {
   const u32 wide = s_FieldViewWidth > s_WideUIWidth ? s_FieldViewWidth : s_WideUIWidth;
-  return wide > SIM_NDS_SCREEN_WIDTH ? (float)wide : s_BorderPresentationWidth;
+  if (wide <= SIM_NDS_SCREEN_WIDTH) return s_BorderPresentationWidth;
+  // The view is rounded up to whole dots: crop the excess instead of leaving
+  // bars. One sized for a previous window keeps its own width.
+  return wide == s_WindowViewWidth ? fminf((float)wide, s_BorderPresentationWidth) : (float)wide;
 }
 
 // SND
@@ -2024,17 +2027,17 @@ void *SIM_Render(void *arg) {
     SDL_GetWindowSize(window, &windowWidth, &windowHeight);
     windowWidth = windowWidth > 0 ? windowWidth : 1;
     windowHeight = windowHeight > 0 ? windowHeight : 1;
-    // Quantize to even logical pixels, keeping the 256px UI exactly centered.
+    // Round up to even logical pixels, keeping the 256px UI exactly centered.
+    // The view then covers the window; PresentedWidth() crops the excess.
     const double windowLogicalWidth = 192.0 * windowWidth / windowHeight;
     const bool fullWidthMenu = s_SIM_config.screenLayout == SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY
         && s_MenuBackground.layers != 0 && s_MenuBackground.isSub == !(s_reg_GX_POWCNT >> 15)
         && windowLogicalWidth >= SIM_NDS_SCREEN_WIDTH;
-    s_WindowViewWidth = (u32)fmin((double)s_MaxViewWidth, fmax(256.0,
-        windowLogicalWidth)) & ~1u;
+    s_WindowViewWidth = 2 * (u32)ceil(fmin((double)s_MaxViewWidth, fmax(256.0,
+        windowLogicalWidth)) / 2);
     // Native screens retain their capped gradient, but its outer fade fills
     // the remaining window width without widening the game projection.
-    s_BorderPresentationWidth = fullWidthMenu || windowLogicalWidth > s_MaxViewWidth
-        ? (float)windowLogicalWidth : (float)s_WindowViewWidth;
+    s_BorderPresentationWidth = (float)fmax((double)SIM_NDS_SCREEN_WIDTH, windowLogicalWidth);
 
     // Scale the viewport to the correct aspect ratio and center it
     switch (s_SIM_config.screenLayout) {
@@ -2055,12 +2058,13 @@ void *SIM_Render(void *arg) {
     }
 
     viewWidth = windowWidth;
-    viewHeight = fullWidthMenu ? windowHeight : (int)((float)windowWidth / aspectRatio);
+    // Rounded: truncating a width that fills the window can lose a row.
+    viewHeight = fullWidthMenu ? windowHeight : (int)lroundf((float)windowWidth / aspectRatio);
     viewY = (windowHeight - viewHeight) / 2;
     if (viewHeight > windowHeight) {
       // Too tall to fit in the window. Scale down the width instead
       viewHeight = windowHeight;
-      viewWidth = (int)((float)viewHeight * aspectRatio);
+      viewWidth = (int)lroundf((float)viewHeight * aspectRatio);
       viewX = (windowWidth - viewWidth) / 2;
       viewY = 0;
     }
