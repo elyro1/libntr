@@ -106,6 +106,17 @@ void SIM_SetFieldWetness(float wetness);
 // Drifting mist that hugs the ground below a world height (base) and thins
 // out over depth units above it. Needs SIM_SetFieldWorld.
 void SIM_SetFieldMist(float r, float g, float b, float strength, float base, float depth);
+// Pools of light falling through a forest canopy for this field frame, and the
+// tint of the shade between them (strength 0: none). The light moves slantX
+// and slantZ world units along the ground per unit it descends. Needs
+// SIM_SetFieldWorld.
+void SIM_SetFieldCanopy(const float light[3], const float shade[3], float strength, float slantX, float slantZ);
+// The pool of a cell of the canopy, SIM_CANOPY_CELL world units across: its
+// center on the ground and its radius. FALSE where the canopy is closed
+// or the gap too small.
+// Field effect 36 draws a shaft of light, s running down it and t across.
+#define SIM_CANOPY_CELL 88
+BOOL SIM_CanopyPool(int cellX, int cellZ, float *x, float *z, float *radius);
 // Brackets drawing world geometry (terrain and buildings), which weather
 // such as rain affects, as opposed to sprites and overlays.
 void SIM_SetFieldSurface(BOOL surface);

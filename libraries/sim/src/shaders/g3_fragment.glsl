@@ -34,6 +34,11 @@ uniform float fieldTime;
 uniform float fieldWetness;
 uniform vec4 groundMist;
 uniform vec2 groundMistLayer; // Base height and depth.
+// Light falling through a forest canopy: its color and strength, the tint of
+// the shade between, and how far it slants along x and z per unit of height.
+uniform vec4 canopyLight;
+uniform vec3 canopyShade;
+uniform vec2 canopySlant;
 uniform mat3 worldFromClip;
 // Lights mirrored in water: where on the water (x, z), the light's height
 // above it and its strength, and color.
@@ -100,6 +105,43 @@ float ValueNoise(vec2 p, float size)
     float a = float(HashCell(c) & 1023u), b = float(HashCell(c + ivec2(1, 0)) & 1023u);
     float d = float(HashCell(c + ivec2(0, 1)) & 1023u), e = float(HashCell(c + ivec2(1, 1)) & 1023u);
     return mix(mix(a, b, f.x), mix(d, e, f.x), f.y) / 1023.0;
+}
+// The rays within a shaft of light, across running from -1 to 1. They stay in
+// place and come and go as leaves move above.
+float CanopyRays(float across, float x)
+{
+    return ValueNoise(vec2(across * 4.5 + x * 0.004, fieldTime * 0.22), 1.0);
+}
+// Light through the canopy at a point of the forest floor, from 0 in shade to
+// 1. It only changes in brightness: moving edges crawl over the pixel art.
+// The gaps' cells and hashes are repeated on the CPU, which stands a shaft of
+// light over each pool (SIM_CanopyPool); keep both alike. level is 1 on flat
+// ground, where leaves shape the light. On trees and cliffs that would look
+// like stains, so towards 0 the pools get plain soft edges.
+float CanopyLight(vec2 p, float level)
+{
+    ivec2 base = ivec2(floor(p / 88.0 - 0.5));
+    float shade = 1.0;
+    for (int i = 0; i < 4; i++) {
+        ivec2 cell = base + ivec2(i & 1, i >> 1);
+        uint h = HashCell(cell + ivec2(91, 37));
+        if ((h & 7u) >= 5u) continue;
+        vec2 center = (vec2(cell) + 0.5) * 88.0 + (vec2(float((h >> 3) & 31u), float((h >> 8) & 31u)) / 31.0 - 0.5) * 36.0;
+        float radius = 24.0 + float((h >> 13) & 15u) * 1.4;
+        // Too small a gap for a shaft; light without one looks out of place.
+        if (radius < 31.0) continue;
+        vec2 d = (p - center) / radius;
+        float reach = length(d * vec2(1.0, 1.2));
+        if (reach > 1.45) continue;
+        // Leaves shape the outline, and let small dapples through around it.
+        float pool = 1.0 - smoothstep(0.62, 0.90, reach + (ValueNoise(p + 211.0, 13.0) - 0.5) * 0.7);
+        pool = mix(1.0 - smoothstep(0.1, 1.1, reach), pool, level);
+        float dapples = level * smoothstep(0.62, 0.78, ValueNoise(p + 57.0, 9.0)) * (1.0 - smoothstep(1.05, 1.45, reach));
+        // The rays of the shaft above reach the ground.
+        pool = max(pool, dapples * 0.7) * (0.72 + 0.4 * CanopyRays(d.x / 0.72, p.x));
+        shade *= 1.0 - clamp(pool, 0.0, 1.0);
+    }
+    return 1.0 - shade;
 }
 // Rain drops landing on a surface, on the DS pixel grid (world units or
 // texture tiles * 16): each 7x7 pixel cell holds one expanding ring at a
@@ -664,6 +706,13 @@ void main()
         float w = 1.0 / reciprocalW;
         world = worldFromClip * vec3(ndc * w, w) + worldFromClipOffset;
     }
+    // Taken before any pixel is discarded: the derivatives of its neighbors
+    // are undefined afterwards.
+    float canopyLevel = 0.0;
+    if (canopyLight.a > 0.0) {
+        vec3 n = cross(dFdx(world), dFdy(world));
+        canopyLevel = smoothstep(0.90, 0.98, abs(n.y) / max(length(n), 1e-12));
+    }
     float fogDepth = depth * 2.0 - 1.0;
     vec4 fragInColor = weightedColor / colorWeight;
     // The division can leave opaque polygons just below 1, and the opaque pass
@@ -687,7 +736,7 @@ void main()
     vec3 emitted = vec3(0.0);
     vec3 waterGlow = vec3(0.0);
     float waterLight = 0.0;
-    if ((fieldEffectMode > 0 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 24) {
+    if ((fieldEffectMode > 0 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36) {
         vec2 p = fragTexCoord * 2.0 - 1.0;
         float radius = length(p);
         float opacity = 0.0;
@@ -737,6 +786,13 @@ void main()
             float along = (p.x + 1.0) * 0.5;
             opacity = (1.0 - 0.55 * along) * exp(-p.y * p.y * 2.5) * smoothstep(0.0, 0.06, along)
                 * (1.0 - smoothstep(0.7, 1.0, along)) * fieldEffectPhase;
+        } else if (fieldEffectMode == 36) {
+            // Shaft of light through the canopy: s runs from the treetops
+            // down, t across. Leaves split it into rays that come and go.
+            float along = (p.x + 1.0) * 0.5;
+            float rays = CanopyRays(p.y, world.x);
+            opacity = smoothstep(0.0, 0.45, along) * (1.0 - smoothstep(0.62, 1.0, along))
+                * (1.0 - smoothstep(0.35, 1.0, abs(p.y))) * (0.30 + 1.1 * rays) * fieldEffectPhase;
         } else {
             float life = clamp(min(fieldEffectPhase * 5.0, (1.0 - fieldEffectPhase) * 5.0), 0.0, 1.0);
             if (fieldEffectMode == 5) {
@@ -1315,7 +1371,7 @@ void main()
     }
     // Ground pools and emissive materials apply the grade themselves.
     bool selfTinted = fieldEffectMode == 7 || (fieldEffectMode >= 9 && fieldEffectMode <= 10)
-        || fieldEffectMode == 13 || fieldEffectMode == 18 || fieldEffectMode == 20 || fieldEffectMode == 14 || fieldEffectMode == 16 || fieldEffectMode == 17 || fieldEffectMode == 24;
+        || fieldEffectMode == 13 || fieldEffectMode == 18 || fieldEffectMode == 20 || fieldEffectMode == 14 || fieldEffectMode == 16 || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36;
     // Alpha textures contain both opaque and translucent pixels. Only opaque
     // pixels write depth by default, even when they share the same polygon.
     if(shadedColor.a <= 0.0 ||
@@ -1420,6 +1476,18 @@ void main()
     // warm, take over from the night grade as far as the light reaches.
     vec3 warmLit = shadedColor.rgb * vec3(1.05, 0.86, 0.62);
     if (!selfTinted) shadedColor.rgb = Grade(shadedColor.rgb);
+    // Under a canopy. Following the light down to the forest floor puts trees,
+    // characters and the ground beneath them in the same beam. Shadows and
+    // other overlays only darken or tint what is already lit.
+    if (canopyLight.a > 0.0 && hasWorld && !selfTinted && (fieldEffectMode == 0 || fieldEffectMode > 7) && fieldEffectMode != 23) {
+        float light = CanopyLight(world.xz + world.y * canopySlant, canopyLevel);
+        vec3 shade = shadedColor.rgb * canopyShade;
+        // Mostly adds the light's own color, or grass turns neon instead of
+        // sunny. Outlines stay dark and pale colors keep their detail.
+        vec3 base = clamp(shadedColor.rgb, 0.0, 1.0);
+        vec3 lit = base + (1.0 - base) * (0.35 * base + 0.26 * smoothstep(0.0, 0.3, dot(base, vec3(0.25, 0.5, 0.25)))) * canopyLight.rgb * canopyLight.rgb;
+        shadedColor.rgb = mix(shadedColor.rgb, mix(shade, lit, light), canopyLight.a);
+    }
     // Mirrored light takes over the water's color in its own hue, like the
     // glow it comes from, and brightens it a little.
     if (waterLight > 0.0) {
@@ -1440,7 +1508,7 @@ void main()
             float wisps = ValueNoise(p + vec2(7.0, 2.0) * fieldTime, 90.0) * 0.6 + ValueNoise(p + vec2(-4.0, 5.0) * fieldTime, 31.0) * 0.4;
             mist = clamp(groundMist.a * low * smoothstep(0.25, 0.75, wisps), 0.0, 1.0);
         }
-        bool overlay = (fieldEffectMode >= 1 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 23 || fieldEffectMode == 24;
+        bool overlay = (fieldEffectMode >= 1 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 23 || fieldEffectMode == 24 || fieldEffectMode == 36;
         if (overlay) shadedColor.a *= 1.0 - mist;
         else shadedColor.rgb = mix(shadedColor.rgb, Grade(groundMist.rgb), mist);
     }

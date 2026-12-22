@@ -521,6 +521,24 @@ void SIM_SetFieldMist(float r, float g, float b, float strength, float base, flo
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "groundMist"), r, g, b, strength);
   glProgramUniform2f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "groundMistLayer"), base, depth);
 }
+void SIM_SetFieldCanopy(const float light[3], const float shade[3], float strength, float slantX, float slantZ) {
+  G3SIM_FlushArray();
+  G3SIM_DrawItems();
+  glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "canopyLight"), light[0], light[1], light[2], strength);
+  glProgramUniform3f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "canopyShade"), shade[0], shade[1], shade[2]);
+  glProgramUniform2f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "canopySlant"), slantX, slantZ);
+}
+// The same cells and hash as CanopyLight in g3_fragment.glsl.
+BOOL SIM_CanopyPool(int cellX, int cellZ, float *x, float *z, float *radius) {
+  u32 h = (u32)(cellX + 91) * 1597334677u ^ (u32)(cellZ + 37) * 3812015801u;
+  h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+  if ((h & 7) >= 5)
+    return FALSE;
+  *x = (cellX + 0.5f) * SIM_CANOPY_CELL + (((h >> 3) & 31) / 31.0f - 0.5f) * 36;
+  *z = (cellZ + 0.5f) * SIM_CANOPY_CELL + (((h >> 8) & 31) / 31.0f - 0.5f) * 36;
+  *radius = 24 + ((h >> 13) & 15) * 1.4f;
+  return *radius >= 31;
+}
 void SIM_SetFieldSurface(BOOL surface) { G3SIM_SetFieldSurface(surface ? 1 : 0); }
 
 void SIM_SetFieldAtmosphere(float fogR, float fogG, float fogB, float strength, float start, float end) {
@@ -2470,6 +2488,7 @@ void *SIM_Render(void *arg) {
   glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWorld"), 0);
   glProgramUniform1f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWetness"), 0);
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "groundMist"), 0, 0, 0, 0);
+  glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "canopyLight"), 0, 0, 0, 0);
   glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "emitterCount"), 0);
   G3SIM_EndFieldEmitterCollection();
   G3SIM_SetFieldSurface(0);
