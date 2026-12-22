@@ -1,4 +1,7 @@
 #include <nitro/wm.h>
+#ifdef SDK_PORT
+#include <simulator/sim_net.h>
+#endif
 
 #include "wm_arm9_private.h"
 
@@ -29,6 +32,47 @@ static WMErrCode WmInitCore(void * wmSysBuf, u16 dmaNo, u32 bufSize);
 static u64 *WmGetCommandBuffer4Arm7(void);
 #else
 static u32 * WmGetCommandBuffer4Arm7(void);
+#endif
+
+#ifdef SDK_PORT
+// Callbacks interrupt the main program on the DS. Here they run beside it on the PXI thread and
+// OS_DisableInterrupts does nothing, so code sharing state with them takes this lock instead.
+static SDL_mutex * callbackLock;
+static SDL_atomic_t callbackLockOwner;
+static int callbackLockDepth;
+
+void SIM_WM_LockCallbacks (void)
+{
+    if (!callbackLock) return;
+    SDL_LockMutex(callbackLock);
+    SDL_AtomicSet(&callbackLockOwner, (int)SDL_ThreadID());
+    callbackLockDepth++;
+}
+
+void SIM_WM_UnlockCallbacks (void)
+{
+    // Does nothing after SIM_WM_ReleaseCallbacks.
+    if (!callbackLock || SDL_AtomicGet(&callbackLockOwner) != (int)SDL_ThreadID()) return;
+    if (--callbackLockDepth == 0) SDL_AtomicSet(&callbackLockOwner, 0);
+    SDL_UnlockMutex(callbackLock);
+}
+
+void SIM_WM_ReleaseCallbacks (void)
+{
+    while (callbackLock && SDL_AtomicGet(&callbackLockOwner) == (int)SDL_ThreadID()) SIM_WM_UnlockCallbacks();
+}
+
+void SIM_WM_InitCallbackLock (void)
+{
+    callbackLock = SDL_CreateMutex();
+}
+
+static void WmReceiveFifoLocked (PXIFifoTag tag, u64 fifo_buf_adr, BOOL err)
+{
+    SIM_WM_LockCallbacks();
+    WmReceiveFifo(tag, fifo_buf_adr, err);
+    SIM_WM_UnlockCallbacks();
+}
 #endif
 
 WMErrCode WM_Init (void * wmSysBuf, u16 dmaNo)
@@ -154,7 +198,11 @@ static WMErrCode WmInitCore (void * wmSysBuf, u16 dmaNo, u32 bufSize)
         }
     }
 
+#ifdef SDK_PORT
+    PXI_SetFifoRecvCallback(PXI_FIFO_TAG_WM, WmReceiveFifoLocked);
+#else
     PXI_SetFifoRecvCallback(PXI_FIFO_TAG_WM, WmReceiveFifo);
+#endif
 
     wmInitialized = 1;
     (void)OS_RestoreInterrupts(e);

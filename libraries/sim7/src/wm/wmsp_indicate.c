@@ -76,6 +76,8 @@ static void WmspIndicateDeAuthenticate(int aid)
         tmpAID = 0;
 
         tmpAID = aid;
+        status->child_bitmap &= ~(1u << aid);
+        status->mp_readyBitmap &= ~(1u << aid);
         {
             WMStartParentCallback *callback =
                 (WMStartParentCallback *)WMSP_GetBuffer4Callback2Wm9();
@@ -144,7 +146,10 @@ static void WmspIndicateMpData(int aid, u8 port, u8 * data, int dataLen)
 	cb_Port->state = WM_STATECODE_PORT_RECV;
 	cb_Port->port = port;
 	cb_Port->recvBuf = NULL;
-	cb_Port->data = (u16*)data;
+	// The callback runs asynchronously. Its slot stays reserved until WM9 returns.
+    static u16 payload[(WM_SIZE_MP_DATA_MAX + 1) / 2];
+    memcpy(payload, data, dataLen);
+    cb_Port->data = payload;
 	cb_Port->length = (u16)dataLen;
 	cb_Port->aid = aid;
 	cb_Port->myAid = status->aid;

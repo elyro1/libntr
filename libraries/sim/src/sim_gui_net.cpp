@@ -7,8 +7,6 @@
 
 #include "gui_internal.hpp"
 
-#include <format>
-#include <string>
 #include <SDL2/SDL.h>
 
 namespace SIM::GUI {
@@ -26,6 +24,10 @@ static const char * NetStateToString(SIM_Net_State_t state)
             return "Uninitialized";
         case SIM_NET_STATE_DISCONNECTED:
             return "Idle";
+        case SIM_NET_STATE_SEARCHING:
+            return "Looking for a player";
+        case SIM_NET_STATE_CONNECTING:
+            return "Connecting";
         case SIM_NET_STATE_HOST:
             return "Hosting";
         case SIM_NET_STATE_CLIENT:
@@ -40,30 +42,47 @@ void AppNetInit() {
 
 void AppNetContents() {
 
-    ImGui::PushID(1);
-    ImGui::Text("Host:");
-    ImGui::SameLine(0.0f, 1.0f);
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputText("##Host", sHostBuf, sizeof(sHostBuf));
-    ImGui::PopID();
-
-    if(ImGui::Button("Connect")) {
-        if (SIM_Net_StartClient(sHostBuf)) {
-            SDL_strlcpy(sConfig->netSettings.serverIp, sHostBuf, sizeof(sConfig->netSettings.serverIp));
-            SIM_Config_SaveConfigFile(sConfig);
+    auto &net = sConfig->netSettings;
+    const bool active = SIM_Net_IsActive();
+    static const char *modes[] = { "Automatic", "This PC only", "Manual", "Disabled" };
+    const bool inRoom = SIM_Net_InRoom();
+    ImGui::BeginDisabled(active || inRoom);
+    if (ImGui::Combo("Connection", &net.mode, modes, IM_ARRAYSIZE(modes))) {
+        SIM_Config_SaveConfigFile(sConfig);
+    }
+    ImGui::EndDisabled();
+    if (net.mode == SIM_NET_AUTOMATIC || net.mode == SIM_NET_LOCAL) {
+        ProjectPage(Page::Multiplayer);
+        ImGui::TextWrapped("%s", net.mode == SIM_NET_LOCAL
+            ? "Only games on this computer can connect."
+            : "Games on this PC and the local network can connect while you are in the room.");
+    } else if (net.mode == SIM_NET_MANUAL) {
+        if (active) {
+            ImGui::BeginDisabled(inRoom);
+            if (ImGui::Button("Disconnect")) SIM_Net_Stop();
+            ImGui::EndDisabled();
+        } else {
+            ImGui::InputText("Host IPv4", sHostBuf, sizeof(sHostBuf));
+            if (ImGui::Button("Connect") && SIM_Net_StartClient(sHostBuf)) {
+                SDL_strlcpy(net.serverIp, sHostBuf, sizeof(net.serverIp));
+                SIM_Config_SaveConfigFile(sConfig);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Start host")) SIM_Net_StartHost();
         }
     }
 
-    if(ImGui::Button("Start host")) {
-        SIM_Net_StartHost();
-    }
-
-    ImGui::Text("State: %s", NetStateToString(SIM_Net_GetCurrentState()));
-
-    if(SIM_Net_GetCurrentState() != SIM_NET_STATE_UNINITIALIZED) {
-        std::string playerCountString = std::format("Players: {}", SIM_Net_GetPlayerCount());
-        ImGui::TextUnformatted(playerCountString.c_str());
-
+    ImGui::SeparatorText("Session");
+    ImGui::TextUnformatted(NetStateToString(SIM_Net_GetCurrentState()));
+    if (const char *error = SIM_Net_GetError()) ImGui::TextWrapped("%s", error);
+    if (active) {
+        const auto *players = SIM_Net_GetPlayerList();
+        for (int i = 0; i < SIM_NET_MAX_PLAYERS; ++i) {
+            if (players[i].status == SIM_NET_PLAYERSTATUS_CLIENT || players[i].status == SIM_NET_PLAYERSTATUS_HOST) {
+                ImGui::BulletText("%s%s", players[i].userName, i == SIM_Net_GetCurrentPlayerID() ? " (you)" : "");
+            }
+        }
+        if (!ImGui::CollapsingHeader("Diagnostics")) return;
         if (ImGui::BeginTable("playersTable", 6, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_ScrollX, ImVec2(0, 0), ImGui::GetFontSize() * 32)) {
             ImGui::TableSetupColumn("ID", 0, 0.1f);
             ImGui::TableSetupColumn("Status", 0, 0.2f);
@@ -75,6 +94,7 @@ void AppNetContents() {
 
             const SIM_Net_Player_t* playerList = SIM_Net_GetPlayerList();
             for(size_t i=0; i< SIM_NET_MAX_PLAYERS; i++) {
+                if (playerList[i].status == SIM_NET_PLAYERSTATUS_NONE) continue;
                 ImGui::TableNextColumn();
                 if(SIM_Net_GetCurrentPlayerID() == playerList[i].id) {
                     ImGui::Text("%d*", playerList[i].id);

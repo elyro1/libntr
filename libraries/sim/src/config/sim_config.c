@@ -370,6 +370,17 @@ static int IniHandler(void* user, const char* section, const char* name,
     }
 
     // Net Settings
+    if (MATCH("LAN", "Mode")) {
+        int mode;
+        config->netSettings.mode = SIM_NET_DISABLED;
+        if (ParseInt(value, &mode)) {
+            if (mode >= SIM_NET_AUTOMATIC && mode <= SIM_NET_DISABLED) {
+                config->netSettings.mode = mode;
+            } else {
+                SIM_ConfigCheck_BadValue(&sCheck, section, name, value, line, "0, 1, 2 or 3");
+            }
+        }
+    }
     if(MATCH("LAN", "ServerIp") || MATCH("Net", "ServerIp")) {
         memset(config->netSettings.serverIp, 0, sizeof(config->netSettings.serverIp));
         strncpy(config->netSettings.serverIp, value, sizeof(config->netSettings.serverIp)-1);
@@ -573,6 +584,7 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
     aConfig->osNvramConfig.ncd.option.input_tp = TRUE;
     aConfig->osNvramConfig.ncd.option.input_rtc = TRUE;
     
+    aConfig->netSettings.mode = SIM_NET_AUTOMATIC;
     aConfig->netSettings.serverIp[15] = 0;
     strcpy(aConfig->netSettings.serverIp, "127.0.0.1");
 }
@@ -684,6 +696,7 @@ static void WriteConfig(SIM_ConfigText *configFile, const SIM_config_type *aConf
     SIM_ConfigText_Printf(configFile, "Option_RTCOffset=%lld\n", (long long)aConfig->osNvramConfig.ncd.option.rtcOffset);
     SIM_ConfigText_Printf(configFile, "\n");
     SIM_ConfigText_Printf(configFile, "[LAN]\n");
+    SIM_ConfigText_Printf(configFile, "Mode=%d\n", aConfig->netSettings.mode);
     SIM_ConfigText_Printf(configFile, "ServerIp=%s\n", aConfig->netSettings.serverIp);
     SIM_ConfigText_Printf(configFile, "\n");
 }

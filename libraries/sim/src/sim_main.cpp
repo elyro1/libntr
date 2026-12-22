@@ -53,12 +53,13 @@ extern "C" int NitroSpMain(void *arg);
 #include "screenquads.h"
 
 #ifdef SDK_BUILD_WIN64
-#include <windows.h>
 #include <winsock2.h>
+#include <windows.h>
 #endif
 
 #ifdef SDK_BUILD_LINUX
 #include <signal.h>
+#include <unistd.h>
 #endif
 
 #ifdef SDK_BUILD_NX
@@ -255,6 +256,7 @@ static void UpdateFastForward(SDL_Window *gameWindow) {
   const SDL_Keycode key = s_SIM_config.padSettings.fastForwardKey;
   const SDL_Scancode fastForwardKey = SDL_GetScancodeFromKey(key);
   sFastForwardActive = fastForwardKey != SDL_SCANCODE_UNKNOWN &&
+                       !SIM_Net_IsActive() &&
                        !SIM::GUI::IsEnabled() &&
                        !ImGui::GetIO().WantCaptureKeyboard &&
                        !SIM::GUI::IsGameLogicPaused() &&
@@ -1727,6 +1729,7 @@ static void DrawEngine(BOOL isSub) {
 #endif
 }
 
+static bool RestartPending();
 static unsigned s_KeyboardDirections = 0;
 static bool s_DirectionalInputFocused = true;
 static bool s_WaitForJoystickNeutral = false;
@@ -1998,7 +2001,6 @@ void *SIM_Render(void *arg) {
 #ifdef SDK_TRACY_ENABLE
     TracyCZone(SimRenderZone, 1);
 #endif
-    // SIM_Net_Process();
     if ((*((u32 *)HW_VBLANK_COUNT_BUF) % 10) == 0) {
       SIM_Net_SendBeaconIndication();
     }
@@ -2128,8 +2130,10 @@ void *SIM_Render(void *arg) {
       s_SIM_SDLJoystick = SDL_JoystickOpen(0);
     }
 
+    if (RestartPending()) exit(0);
     SIM_Autopilot_Frame();
     while (SDL_PollEvent(&Event)) {
+      if (!s_DirectionalInputFocused && Event.type >= SDL_JOYAXISMOTION && Event.type <= SDL_JOYBUTTONUP) continue;
       const bool consumed = SIM::GUI::ProcessEvent(&Event);
       if (SIM::GUI::ConsumeInputReset()) ReleaseGameplayInput();
       if (consumed) continue;
@@ -2524,7 +2528,48 @@ int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE hInstPrev, PSTR cmdline,
 }
 #endif
 
+static const char *const kResetParameterVariable = "SIM_RESET_PARAMETER";
+static std::atomic<bool> sRestartRequested = false;
+static std::atomic<u32> sRestartParameter = 0;
+static char **sArguments;
+
+void SIM_RequestRestart(u32 resetParameter) {
+  sRestartParameter = resetParameter;
+  sRestartRequested = true;
+}
+
+static bool RestartPending() { return sRestartRequested; }
+
+// Registered first, so it runs after every other exit handler has saved and closed its files.
+static void RestartAtExit() {
+  if (!sRestartRequested) return;
+  SDL_setenv(kResetParameterVariable, std::to_string(sRestartParameter.load()).c_str(), 1);
+  fflush(stdout);
+  fflush(stderr);
+#if defined(SDK_BUILD_WIN64)
+  wchar_t path[MAX_PATH];
+  const DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process = {};
+  if (length && length < MAX_PATH &&
+      CreateProcessW(path, GetCommandLineW(), NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+  }
+#elif defined(SDK_BUILD_LINUX)
+  // The new program inherits this thread's signal mask.
+  sigset_t none;
+  sigemptyset(&none);
+  pthread_sigmask(SIG_SETMASK, &none, NULL);
+  execv("/proc/self/exe", sArguments);
+  perror("Could not restart the game");
+#endif
+}
+
 int main(int argc, char *argv[]) {
+  sArguments = argv;
+  atexit(RestartAtExit);
 #ifdef SDK_BUILD_NX
   // Start up libnx sockets
   socketInitializeDefault();
@@ -2612,6 +2657,11 @@ int main(int argc, char *argv[]) {
 
   memset((void *)HW_MAIN_MEM_SHARED, 0, 0x160);
 
+  if (const char *parameter = SDL_getenv(kResetParameterVariable)) {
+    *(u32 *)HW_RESET_PARAMETER_BUF = (u32)strtoul(parameter, NULL, 10);
+    SDL_setenv(kResetParameterVariable, "", 1);
+  }
+
   SIM_pxiInit();
 
 
@@ -2655,6 +2705,7 @@ int main(int argc, char *argv[]) {
   SDL_CreateThread(SIM_procPxiThread, "PXI", NULL);
   SDL_CreateThread(SIM_procPxi7to9Thread, "PXI7to9", NULL);
 
+  SIM_WM_InitCallbackLock();
   WM_sp_SIM_init();
 
 #ifdef SDK_BUILD_WIN64

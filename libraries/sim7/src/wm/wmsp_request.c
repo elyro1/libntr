@@ -442,7 +442,7 @@ void WMSP_StartScan(OSMessage msg)
 
     WMBssDesc * dest = status->pInfoBuf;
 
-    int parentsFound = SIM_Net_Scan(dest);
+    int parentsFound = SIM_Net_Scan(dest, 1);
 
     SDL_Delay(1);
 
@@ -541,7 +541,15 @@ void WMSP_StartConnectEx(OSMessage msg)
         (void)WMSP_ReturnResult2Wm9((void *)callback);
     }
 
-    SIM_Net_JoinMP(args->pInfo->bssid, args->ssid);
+    if (!SIM_Net_JoinMP(args->pInfo->bssid, args->ssid)) {
+        WMStartConnectCallback *callback = (WMStartConnectCallback *)WMSP_GetBuffer4Callback2Wm9();
+        callback->apiid = WM_APIID_START_CONNECT;
+        callback->errcode = WM_ERRCODE_TIMEOUT;
+        callback->state = WM_STATECODE_CONNECT_START;
+        WMSP_ReturnResult2Wm9(callback);
+        return;
+    }
+    MI_CpuCopy8(args->pInfo->bssid, status->parentMacAddress, WM_SIZE_MACADDR);
 
     status->aid = SIM_Net_GetAID();
     status->child_bitmap = 0x0001;
@@ -570,7 +578,7 @@ void WMSP_Disconnect(OSMessage msg)
 {
     BOOL    result;
     u16     tryBmp;
-    u16     resBmp;
+    u16     resBmp = 0;
 
     WMStatus *status = WMSP_GetStatusStructure();
 
@@ -689,11 +697,7 @@ void WMSP_SetMPData(OSMessage msg)
         {
 
             BOOL sendResult = SIM_Net_SendMPData(destBitmap, port, (u8*)sendData, sendSize);
-            if (!sendResult) {
-                printf("SIM_Net_SendMPData failed!\n");
-            } else {
-                result = WM_ERRCODE_SUCCESS;
-            }
+            result = sendResult ? WM_ERRCODE_SUCCESS : WM_ERRCODE_SEND_QUEUE_FULL;
         }
     }
 
@@ -855,11 +859,14 @@ void WMSP_StartScanEx(OSMessage msg)
 
     WMBssDesc * dest = status->pInfoBuf;
 
-    int numParentsFound = SIM_Net_Scan(dest);
-
-    strcpy(dest[numParentsFound].ssid, "SimAP");
-    dest[numParentsFound].ssidLength = strlen("SimAP");
-    numParentsFound++;
+    int capacity = args->scanBufSize / sizeof(*dest);
+    if (capacity > WM_SCAN_EX_PARENT_MAX) capacity = WM_SCAN_EX_PARENT_MAX;
+    int numParentsFound = SIM_Net_Scan(dest, capacity);
+    if (numParentsFound < capacity) {
+        strcpy(dest[numParentsFound].ssid, "SimAP");
+        dest[numParentsFound].ssidLength = strlen("SimAP");
+        numParentsFound++;
+    }
 
     SDL_Delay(1);
 
@@ -875,7 +882,7 @@ void WMSP_StartScanEx(OSMessage msg)
 	    callback->errcode = WM_ERRCODE_SUCCESS;
 	    callback->state = WM_STATECODE_PARENT_FOUND;
 	    callback->bssDescCount = numParentsFound;
-        callback->bssDesc[0] = &dest[0];
+        for (int i = 0; i < numParentsFound; ++i) callback->bssDesc[i] = &dest[i];
 
         ChangeWmState(status, WM_STATE_SCAN);
 

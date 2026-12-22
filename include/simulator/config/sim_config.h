@@ -55,7 +55,15 @@ typedef struct {
     int selectJoyKey;
 } SIM_config_pad_settings_type;
 
+enum {
+    SIM_NET_AUTOMATIC,
+    SIM_NET_LOCAL,
+    SIM_NET_MANUAL,
+    SIM_NET_DISABLED
+};
+
 typedef struct {
+    int mode;
     char serverIp[16]; /* IP of the last server connected to through Net */
 } SIM_config_net_settings_type;
 

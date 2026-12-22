@@ -1,6 +1,13 @@
 #include <simulator/config/config_check.h>
 #include <simulator/config/ini.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -44,12 +51,21 @@ const char *SIM_ConfigText_Get(const SIM_ConfigText *text)
 
 BOOL SIM_ConfigText_Save(const SIM_ConfigText *text, const char *path)
 {
-    FILE *file = fopen(path, "w");
-    if (file == NULL) {
-        return FALSE;
-    }
+    // A second instance must never read a truncated settings file.
+    char temporary[512];
+    int length = snprintf(temporary, sizeof(temporary), "%s.%ld.tmp", path, (long)getpid());
+    if (length < 0 || (size_t)length >= sizeof(temporary)) return FALSE;
+    FILE *file = fopen(temporary, "w");
+    if (!file) return FALSE;
     BOOL ok = fwrite(SIM_ConfigText_Get(text), 1, text->length, file) == text->length;
-    return fclose(file) == 0 && ok;
+    ok = fclose(file) == 0 && ok;
+#ifdef _WIN32
+    if (ok) ok = MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    if (ok) ok = rename(temporary, path) == 0;
+#endif
+    if (!ok) remove(temporary);
+    return ok;
 }
 
 void SIM_ConfigText_Free(SIM_ConfigText *text)

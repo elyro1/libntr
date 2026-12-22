@@ -37,8 +37,7 @@ void __attribute__((weak)) ProjectPage(Page page) {
 bool __attribute__((weak)) ProjectBack(Page) { return false; }
 
 static bool MultiplayerActive() {
-    const auto state = SIM_Net_GetCurrentState();
-    return state == SIM_NET_STATE_HOST || state == SIM_NET_STATE_CLIENT;
+    return SIM_Net_IsActive();
 }
 
 bool IsEnabled() { return sEnabled; }
@@ -79,7 +78,7 @@ void Enable() { SetEnabled(true); }
 
 bool IsGameLogicPaused() {
     // Network peers must keep progressing even if the local menu is open.
-    return sManualPause || (sEnabled && SIM_GetConfigPtr()->pauseWhileMenuOpen && !MultiplayerActive());
+    return (sManualPause || (sEnabled && SIM_GetConfigPtr()->pauseWhileMenuOpen)) && !MultiplayerActive();
 }
 
 bool BeginSettings(const char *id) {
@@ -164,7 +163,9 @@ static void DeveloperContents() {
     ImGui::Text("Frame: %.2f ms (%.0f FPS)", frame, frame > 0 ? 1000.0 / frame : 0);
     ImGui::Text("CPU render work: %.2f ms", SIM_GetRenderFrameTime() / 1000000.0);
     ImGui::TextWrapped("Renderer: %s", SIM_GetGraphicsRenderer());
+    ImGui::BeginDisabled(MultiplayerActive());
     ImGui::Checkbox("Manual pause", &sManualPause);
+    ImGui::EndDisabled();
     ImGui::TextWrapped("Manual pause stays active after closing settings.");
     DeveloperLayoutContents();
     DiagnosticsContents();

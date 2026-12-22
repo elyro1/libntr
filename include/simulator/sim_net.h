@@ -4,7 +4,6 @@
 #include <nitro.h>
 #include <nitro/types.h>
 
-#include <enet/enet.h>
 #include <SDL2/SDL.h>
 
 #define SIM_NET_PORT 2009
@@ -51,24 +50,13 @@ typedef struct {
 typedef enum {
     SIM_NET_STATE_UNINITIALIZED,
     SIM_NET_STATE_DISCONNECTED,
+    SIM_NET_STATE_SEARCHING,
+    SIM_NET_STATE_CONNECTING,
     SIM_NET_STATE_HOST,
     SIM_NET_STATE_CLIENT,
 
     SIM_NET_STATE_COUNT
 } SIM_Net_State_t;
-
-typedef struct {
-    BOOL initialized;
-    SIM_Net_State_t state;
-    ENetHost * enetHost;
-    int playerCount;
-    SDL_mutex * playerListMutex;
-    SIM_Net_Player_t playerList[SIM_NET_MAX_PLAYERS];
-    ENetPeer * peerList[SIM_NET_MAX_PLAYERS];
-    SIM_Net_Player_t curPlayer;
-    u16 aidBitmask;
-    SDL_sem * joinReqSemaphore;
-} SIM_Net_t;
 
 typedef struct {
     u32 magicNum;
@@ -150,7 +138,19 @@ extern "C" {
 #endif
 
 void SIM_Net_Init();
-void SIM_Net_Process();
+// Hold off WM callbacks, like OS_DisableInterrupts on the DS. Recursive.
+void SIM_WM_InitCallbackLock(void);
+void SIM_WM_LockCallbacks(void);
+void SIM_WM_UnlockCallbacks(void);
+// Drops every level this thread holds, for code that waits for callbacks and never returns.
+void SIM_WM_ReleaseCallbacks(void);
+void SIM_Net_EnterRoom(u32 roomVersion, const char *playerName);
+void SIM_Net_LeaveRoom(void);
+void SIM_Net_Stop(void);
+BOOL SIM_Net_IsActive(void);
+BOOL SIM_Net_InRoom(void);
+void SIM_Net_GetWirelessAddress(u8 *out);
+const char *SIM_Net_GetError(void);
 void SIM_Net_SendBeaconIndication();
 void SIM_Net_StartThread();
 
@@ -171,7 +171,7 @@ BOOL SIM_Net_DisconnectMP(u16 aidBitmap, u16 * resultBitmap);
 BOOL SIM_Net_SendMPData(u16 aidBitmap, u8 port, u8 * data, int dataLen);
 
 
-int SIM_Net_Scan(WMBssDesc * bssDescOut);
+int SIM_Net_Scan(WMBssDesc *bssDescOut, int capacity);
 
 #ifdef __cplusplus
 }
