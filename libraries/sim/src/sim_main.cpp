@@ -1573,7 +1573,7 @@ static void DrawEngine(BOOL isSub) {
     if (bg0as3d) {
       glBindTexture(GL_TEXTURE_2D, sFieldCoverageApplied ? sFieldCoverage.Color() : g3RenderTextureId);
     } else {
-      glBindTexture(GL_TEXTURE_2D, s_bgTextureId[0]);
+      glBindTexture(GL_TEXTURE_2D, (wideBgMask & 1) ? s_WideBgTexture[0] : s_bgTextureId[0]);
     }
   } else {
     glBindTexture(GL_TEXTURE_2D, dummyScreenTextureId);
