@@ -3,6 +3,33 @@
 
 #ifdef SDK_PORT
 #include <SDL2/SDL.h>
+
+// Threads really run in parallel here and OS_DisableInterrupts does nothing. Without a lock, usedCount loses
+// updates, which repeats or drops messages.
+static SDL_SpinLock queueLock;
+
+static OSIntrMode LockQueues (void)
+{
+    SDL_AtomicLock(&queueLock);
+    return 0;
+}
+
+static void UnlockQueues (OSIntrMode enabled)
+{
+    (void)enabled;
+    SDL_AtomicUnlock(&queueLock);
+}
+
+static void WaitForQueue (OSThreadQueue * queue)
+{
+    UnlockQueues(0);
+    OS_SleepThread(queue);
+    (void)LockQueues();
+}
+#else
+#define LockQueues()          OS_DisableInterrupts()
+#define UnlockQueues(enabled) (void)OS_RestoreInterrupts(enabled)
+#define WaitForQueue(queue)   OS_SleepThread(queue)
 #endif
 
 void OS_InitMessageQueue (OSMessageQueue * mq, OSMessage * msgArray, s32 msgCount)
@@ -24,15 +51,15 @@ BOOL OS_SendMessage (OSMessageQueue * mq, OSMessage msg, s32 flags)
     OSIntrMode enabled;
     s32 lastIndex;
 
-    enabled = OS_DisableInterrupts();
+    enabled = LockQueues();
 
     while (mq->msgCount <= mq->usedCount) {
         if (!(flags & OS_MESSAGE_BLOCK)) {
-            (void)OS_RestoreInterrupts(enabled);
+            UnlockQueues(enabled);
             return FALSE;
         } else {
 
-            OS_SleepThread(&mq->queueSend);
+            WaitForQueue(&mq->queueSend);
         }
     }
 
@@ -45,7 +72,7 @@ BOOL OS_SendMessage (OSMessageQueue * mq, OSMessage msg, s32 flags)
     SDL_SemPost(mq->semaphore);
     #endif
 
-    (void)OS_RestoreInterrupts(enabled);
+    UnlockQueues(enabled);
     return TRUE;
 }
 
@@ -53,17 +80,19 @@ BOOL OS_ReceiveMessage (OSMessageQueue * mq, OSMessage * msg, s32 flags)
 {
     OSIntrMode enabled;
 
-    enabled = OS_DisableInterrupts();
+    enabled = LockQueues();
 
     while (mq->usedCount == 0) {
         if (!(flags & OS_MESSAGE_BLOCK)) {
-            (void)OS_RestoreInterrupts(enabled);
+            UnlockQueues(enabled);
             return FALSE;
         } else {
             #ifdef SDK_PORT
+            UnlockQueues(enabled);
             SDL_SemWaitTimeout(mq->semaphore, 1);
+            enabled = LockQueues();
             #else
-            OS_SleepThread(&mq->queueReceive);
+            WaitForQueue(&mq->queueReceive);
             #endif
         }
     }
@@ -77,7 +106,7 @@ BOOL OS_ReceiveMessage (OSMessageQueue * mq, OSMessage * msg, s32 flags)
 
     OS_WakeupThread(&mq->queueSend);
 
-    (void)OS_RestoreInterrupts(enabled);
+    UnlockQueues(enabled);
     return TRUE;
 }
 
@@ -85,14 +114,14 @@ BOOL OS_JamMessage (OSMessageQueue * mq, OSMessage msg, s32 flags)
 {
     OSIntrMode enabled;
 
-    enabled = OS_DisableInterrupts();
+    enabled = LockQueues();
 
     while (mq->msgCount <= mq->usedCount) {
         if (!(flags & OS_MESSAGE_BLOCK)) {
-            (void)OS_RestoreInterrupts(enabled);
+            UnlockQueues(enabled);
             return FALSE;
         } else {
-            OS_SleepThread(&mq->queueSend);
+            WaitForQueue(&mq->queueSend);
         }
     }
 
@@ -102,7 +131,7 @@ BOOL OS_JamMessage (OSMessageQueue * mq, OSMessage msg, s32 flags)
 
     OS_WakeupThread(&mq->queueReceive);
 
-    (void)OS_RestoreInterrupts(enabled);
+    UnlockQueues(enabled);
     return TRUE;
 }
 
@@ -110,14 +139,14 @@ BOOL OS_ReadMessage (OSMessageQueue * mq, OSMessage * msg, s32 flags)
 {
     OSIntrMode enabled;
 
-    enabled = OS_DisableInterrupts();
+    enabled = LockQueues();
 
     while (mq->usedCount == 0) {
         if (!(flags & OS_MESSAGE_BLOCK)) {
-            (void)OS_RestoreInterrupts(enabled);
+            UnlockQueues(enabled);
             return FALSE;
         } else {
-            OS_SleepThread(&mq->queueReceive);
+            WaitForQueue(&mq->queueReceive);
         }
     }
 
@@ -125,6 +154,6 @@ BOOL OS_ReadMessage (OSMessageQueue * mq, OSMessage * msg, s32 flags)
         *msg = mq->msgArray[mq->firstIndex];
     }
 
-    (void)OS_RestoreInterrupts(enabled);
+    UnlockQueues(enabled);
     return TRUE;
 }
