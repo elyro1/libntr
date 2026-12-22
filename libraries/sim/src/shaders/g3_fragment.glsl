@@ -666,6 +666,9 @@ void main()
     }
     float fogDepth = depth * 2.0 - 1.0;
     vec4 fragInColor = weightedColor / colorWeight;
+    // The division can leave opaque polygons just below 1, and the opaque pass
+    // would drop those pixels.
+    if (fragInColor.a > 0.999) fragInColor.a = 1.0;
     vec4 shadedColor;
     vec4 texel = vec4(1.0);
     // Scenery cards carry their tile index in the floor UVs. Only the
