@@ -214,6 +214,26 @@ vec3 RainRipples(vec2 pixelPosition, float amount)
     }
     return vec3(slope * 1.6, dot(slope, vec2(-0.35, -0.94)));
 }
+// How the rings around a fallen drop catch the light, from -1 to 1: d is the
+// distance from it in pixels, age the seconds since it fell. A few waves run
+// outwards and die away. On open water the drop bounces and falls back in,
+// which sends out a second, weaker set.
+float DripRings(vec2 d, float age, float reach, bool bounce)
+{
+    float r = length(d), light = 0.0;
+    for (int i = 0; i < (bounce ? 2 : 1); i++) {
+        float t = age - 0.46 * float(i);
+        if (t <= 0.0) break;
+        float front = 1.0 + reach * (1.0 - exp(-1.5 * t));
+        float behind = front - r;
+        // Three waves follow the front, each lower than the one before it.
+        float wave = sin(behind * 1.45) * smoothstep(-1.2, 0.6, behind) * exp(-max(behind, 0.0) * 0.20);
+        light += wave * exp(-1.9 * t) * (i == 0 ? 1.0 : 0.6);
+    }
+    // Slopes toward the light in the north shine and the others are in shade.
+    float facing = 0.62 - 0.38 * d.y / max(r, 0.5);
+    return light * facing * (1.0 - smoothstep(0.80, 1.0, r / reach));
+}
 // Clip w of the captured scene at a point of the view, and 1 for a sprite.
 // Anything beyond limit is as good as nothing.
 vec2 SceneDistance(vec2 uv, float limit)
@@ -833,10 +853,12 @@ void main()
     vec3 emitted = vec3(0.0);
     vec3 waterGlow = vec3(0.0);
     float waterLight = 0.0;
-    if ((fieldEffectMode > 0 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 37) {
+    if ((fieldEffectMode > 0 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 37
+        || (fieldEffectMode >= 40 && fieldEffectMode <= 42)) {
         vec2 p = fragTexCoord * 2.0 - 1.0;
         float radius = length(p);
         float opacity = 0.0;
+        vec3 tone = fragInColor.rgb;
         if (fieldEffectMode == 1) {
             // Soft, compact contact shadow with a dense center and feathered edge.
             opacity = (1.0 - smoothstep(0.42, 1.0, radius)) * fieldEffectPhase;
@@ -894,6 +916,50 @@ void main()
             // Falling drop: t runs down it, from a fading tail to a bright head.
             float along = (p.y + 1.0) * 0.5;
             opacity = along * along * (1.0 - smoothstep(0.90, 1.0, along)) * (1.0 - smoothstep(0.35, 1.0, abs(p.x))) * fieldEffectPhase;
+        } else if (fieldEffectMode == 40) {
+            // Rings on water, on the DS pixel grid. The quad spans
+            // SIM_DRIP_REACH pixels each way, and the phase is the ring's age.
+            vec2 d = floor(p * 16.0) + 0.5;
+            float light = DripRings(d, fieldEffectPhase, 16.0, true);
+            tone = light > 0.0 ? tone : tone * vec3(0.05, 0.16, 0.26);
+            opacity = clamp(abs(light) * (light > 0.0 ? 1.25 : 0.75), 0.0, 0.9);
+        } else if (fieldEffectMode == 41) {
+            // Stone where water drips: a damp patch around a small puddle,
+            // SIM_DRIP_PUDDLE pixels each way. The phase is the time since the
+            // last drop fell.
+            vec2 d = floor(p * 10.0) + 0.5;
+            vec2 spot = hasWorld ? floor(world.xz) : d;
+            float edge = length(d * vec2(1.0, 1.3)) + 3.4 * (ValueNoise(spot, 6.0) - 0.5);
+            float below = length((d + vec2(0.0, 1.0)) * vec2(1.0, 1.3)) + 3.4 * (ValueNoise(spot + vec2(0.0, 1.0), 6.0) - 0.5);
+            float above = length((d - vec2(0.0, 1.0)) * vec2(1.0, 1.3)) + 3.4 * (ValueNoise(spot - vec2(0.0, 1.0), 6.0) - 0.5);
+            const float shore = 5.4;
+            if (edge < shore) {
+                float light = DripRings(d, fieldEffectPhase, 9.0, false);
+                // The wet stone shows through, darkest under the far bank. The
+                // surface has a glint, which the rings break up.
+                float x = d.x + sin(fieldTime * 0.7 + floor(d.y)) * 0.6 + light * 6.0;
+                float glint = d.y == -1.5 ? step(abs(x + 1.5), 1.6) : d.y == -0.5 ? step(abs(x + 3.0), 1.1) : d.y == 1.5 ? step(abs(x - 2.0), 1.1) : 0.0;
+                bool shaded = above >= shore;
+                vec3 water = shaded ? vec3(0.03, 0.07, 0.12) : vec3(0.13, 0.25, 0.36);
+                water *= 1.0 + 0.6 * min(light, 0.0);
+                float shine = shaded ? 0.0 : clamp(max(light * 1.3, glint * 0.50), 0.0, 1.0);
+                tone = mix(water, tone, shine);
+                opacity = mix(0.60, 0.90, shine);
+            } else {
+                // The near bank catches a little light.
+                bool lip = above < shore;
+                tone = lip ? tone * 0.85 : vec3(0.02, 0.03, 0.05);
+                opacity = lip ? 0.22 : 0.34 * (1.0 - smoothstep(shore, 9.0, edge));
+            }
+        } else if (fieldEffectMode == 42) {
+            // Daylight falling in through an opening: s runs inwards from it,
+            // t across. It spreads out and splits into faint moving rays.
+            float along = (p.x + 1.0) * 0.5;
+            float across = p.y / mix(0.42, 1.0, along);
+            float rays = ValueNoise(vec2(across * 3.2 + 40.0, fieldTime * 0.16), 1.0);
+            float side = 1.0 - smoothstep(0.30, 1.0, abs(across));
+            opacity = side * exp(-2.1 * along) * (1.0 - smoothstep(0.55, 1.0, along)) * smoothstep(-0.03, 0.14, along)
+                * (0.66 + 0.68 * rays) * fieldEffectPhase;
         } else {
             float life = clamp(min(fieldEffectPhase * 5.0, (1.0 - fieldEffectPhase) * 5.0), 0.0, 1.0);
             if (fieldEffectMode == 5) {
@@ -905,7 +971,7 @@ void main()
                 opacity = (1.0 - smoothstep(0.15,1.0,radius)) * life * 0.55;
             }
         }
-        shadedColor = vec4(fragInColor.rgb, fragInColor.a * opacity);
+        shadedColor = vec4(tone, fragInColor.a * opacity);
         if (fieldEffectMode == 17 || fieldEffectMode == 24) emitted = fragInColor.rgb;
     }
     if (fieldEffectMode >= 30 && fieldEffectMode <= 33 && useTexture == 1 && hasWorld) {
@@ -1472,7 +1538,7 @@ void main()
     }
     // Ground pools and emissive materials apply the grade themselves.
     bool selfTinted = fieldEffectMode == 7 || (fieldEffectMode >= 9 && fieldEffectMode <= 10)
-        || fieldEffectMode == 13 || fieldEffectMode == 18 || fieldEffectMode == 20 || fieldEffectMode == 14 || fieldEffectMode == 16 || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36;
+        || fieldEffectMode == 13 || fieldEffectMode == 18 || fieldEffectMode == 20 || fieldEffectMode == 14 || fieldEffectMode == 16 || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 42;
     // Alpha textures contain both opaque and translucent pixels. Only opaque
     // pixels write depth by default, even when they share the same polygon.
     if(shadedColor.a <= 0.0 ||
@@ -1626,7 +1692,8 @@ void main()
             float wisps = ValueNoise(p + vec2(7.0, 2.0) * fieldTime, 90.0) * 0.6 + ValueNoise(p + vec2(-4.0, 5.0) * fieldTime, 31.0) * 0.4;
             mist = clamp(groundMist.a * low * smoothstep(0.25, 0.75, wisps), 0.0, 1.0);
         }
-        bool overlay = (fieldEffectMode >= 1 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 23 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 37;
+        bool overlay = (fieldEffectMode >= 1 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 23 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 37
+            || (fieldEffectMode >= 40 && fieldEffectMode <= 42);
         if (overlay) shadedColor.a *= 1.0 - mist;
         else shadedColor.rgb = mix(shadedColor.rgb, Grade(groundMist.rgb), mist);
     }

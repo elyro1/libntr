@@ -74,6 +74,12 @@ int SIM_Get3DAntialiasingSamples(void);
 void SIM_SetLightingCorrection(BOOL enabled);
 // Analytic field primitives; zero restores ordinary model rendering.
 void SIM_SetFieldEffect(int mode, float phase);
+// Effects 40 to 42 are for caves. 40 draws the rings a drop makes on water and
+// 41 a puddle on stone; the phase is the seconds since the drop fell. Their
+// quads lie on the ground around it and reach this far each way, in world
+// units. 42 is light falling in through an opening, along s.
+#define SIM_DRIP_REACH 16
+#define SIM_DRIP_PUDDLE 10
 // As above; bloom weights the light an emissive material adds to the bloom.
 void SIM_SetFieldEmissiveEffect(int mode, float phase, float bloom);
 // The contact shadow (effect 1) under the character whose cast shadow

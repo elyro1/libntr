@@ -13,8 +13,9 @@ inline void SIM_ApplyPolygonStencil(int fieldEffectMode, int polygonId)
     // lets the first shadow's faint edge punch a hole in a later shadow.
     // Blend their coverage normally, without reading or writing that mask.
     // Shafts of light through a canopy cross each other and the fireflies,
-    // and falling drops cross everything.
-    if (fieldEffectMode == 1 || fieldEffectMode == 23 || fieldEffectMode == 36 || fieldEffectMode == 37) {
+    // and falling drops cross everything. The rings of two drips meet too.
+    if (fieldEffectMode == 1 || fieldEffectMode == 23 || fieldEffectMode == 36 || fieldEffectMode == 37
+        || (fieldEffectMode >= 40 && fieldEffectMode <= 42)) {
         glDisable(GL_STENCIL_TEST);
     } else {
         glEnable(GL_STENCIL_TEST);
