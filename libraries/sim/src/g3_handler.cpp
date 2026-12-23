@@ -1762,6 +1762,25 @@ void G3SIM_SubmitPolygon(G3SIM_FxVtx_t *fxVerts, int numVerts)
         out.z = ((float)z / 16777215.0f) * 2.0f - 1.0f;
     }
 
+    // A texture coordinate shared by all vertices often lies right between two
+    // texels. The GPU's interpolation strays to either side of it, which shows
+    // as flickering stripes; the DS always reads the higher texel. Move it to
+    // the middle of its 1/16 texel step.
+    const struct { GLfloat G3SIM_Vertex_t::*coord; float steps; } axes[] = {
+        { &G3SIM_Vertex_t::s, s_texImageParam.textureSSize * 16.0f },
+        { &G3SIM_Vertex_t::t, s_texImageParam.textureTSize * 16.0f },
+    };
+    for(const auto &axis : axes) {
+        const float shared = glVerts[0].*axis.coord;
+        bool constant = axis.steps > 0;
+        for(int i = 1; i < numVerts && constant; i++) {
+            constant = glVerts[i].*axis.coord == shared;
+        }
+        for(int i = 0; i < numVerts && constant; i++) {
+            glVerts[i].*axis.coord = (floorf(shared * axis.steps + 1.0f / 16) + 0.5f) / axis.steps;
+        }
+    }
+
     G3SIM_ReserveVerts((numVerts - 2) * 3);
     // Clipping may turn a quad into a pentagon. Compute depth per triangle
     // so nonplanar quads retain the same triangulation as their visible mesh.
