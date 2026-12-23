@@ -38,6 +38,7 @@ extern "C" int NitroSpMain(void *arg);
 #include <simulator/sim_bloom.hpp>
 #include <simulator/sim_crash.h>
 #include <simulator/sim_field_coverage.hpp>
+#include <simulator/sim_scene_capture.hpp>
 #include <simulator/sim_audio.h>
 #include <simulator/sim_frame_pacer.h>
 #include <simulator/sim_frame_profile.h>
@@ -514,6 +515,90 @@ void SIM_SetFieldWetness(float wetness) {
   G3SIM_FlushArray();
   G3SIM_DrawItems();
   glProgramUniform1f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWetness"), wetness);
+}
+// Rain. The puddles' textures keep their own units, past the arena's.
+static constexpr GLint s_SceneColorTexUnit = 20, s_SceneDepthTexUnit = 21, s_PuddleTexUnit = 22, s_SceneSpritesTexUnit = 23;
+static SIMSceneCapture sSceneCapture;
+static GLuint sPuddleTexture;
+// The captured scene: its camera, and whether this or the last frame has one.
+static struct {
+  bool current, last;
+  bool wBuffer;
+  float worldFromClip[9], offset[3];
+  GLint viewport[4];
+} sCapturedScene;
+
+void SIM_CaptureFieldScene(void) {
+  G3SIM_FlushArray();
+  G3SIM_DrawItems();
+  const int scale = s_SIM_config.internalResolutionScale;
+  sCapturedScene.current = sSceneCapture.Run(s3DTarget.DrawFramebuffer(g3FrameBuffer), g3FrameBuffer, s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT, scale);
+  sCapturedScene.wBuffer = s_SIM_useWBuffer;
+  memcpy(sCapturedScene.worldFromClip, sFieldWorldFromClip, sizeof(sFieldWorldFromClip));
+  memcpy(sCapturedScene.offset, sFieldWorldOffset, sizeof(sFieldWorldOffset));
+  glGetIntegerv(GL_VIEWPORT, sCapturedScene.viewport);
+  for (GLint &value : sCapturedScene.viewport) value /= scale;
+}
+
+void SIM_SetFieldPuddles(int slotX, int slotZ, const u8 *depth) {
+  constexpr int cells = 512 / SIM_PUDDLE_CELL;
+  if (slotX < 0 || slotX >= SIM_PUDDLE_CHUNKS_X || slotZ < 0 || slotZ >= SIM_PUDDLE_CHUNKS_Z) return;
+  G3SIM_FlushArray();
+  G3SIM_DrawItems();
+  glActiveTexture(GL_TEXTURE0 + s_PuddleTexUnit);
+  if (!sPuddleTexture) {
+    const std::vector<u8> dry(cells * SIM_PUDDLE_CHUNKS_X * cells * SIM_PUDDLE_CHUNKS_Z);
+    glGenTextures(1, &sPuddleTexture);
+    glBindTexture(GL_TEXTURE_2D, sPuddleTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, cells * SIM_PUDDLE_CHUNKS_X, cells * SIM_PUDDLE_CHUNKS_Z, 0, GL_RED, GL_UNSIGNED_BYTE, dry.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  }
+  glBindTexture(GL_TEXTURE_2D, sPuddleTexture);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, slotX * cells, slotZ * cells, cells, cells, GL_RED, GL_UNSIGNED_BYTE, depth);
+  glActiveTexture(GL_TEXTURE0);
+}
+
+void SIM_SetFieldRain(const SIMRain *rain) {
+  G3SIM_FlushArray();
+  G3SIM_DrawItems();
+  const GLuint program = g3shaderProgramID;
+  const auto location = [program](const char *name) { return glGetUniformLocation(program, name); };
+  glProgramUniform4f(program, location("rain"), sPuddleTexture ? rain->fill : 0, rain->storm, rain->flash, 1);
+  glProgramUniform2fv(program, location("rainDrift"), 1, rain->drift);
+  glProgramUniform3fv(program, location("rainSky"), 1, rain->sky);
+  glProgramUniform4fv(program, location("rainSteps"), SIM_RAIN_STEPS, &rain->steps[0][0]);
+  // Last frame's scene, seen from last frame's camera.
+  const bool scene = sCapturedScene.last;
+  glProgramUniform1i(program, location("sceneReady"), scene);
+  const GLint units[] = { s_SceneColorTexUnit, s_SceneDepthTexUnit, s_PuddleTexUnit, s_SceneSpritesTexUnit };
+  const GLuint textures[] = { sSceneCapture.Color(), sSceneCapture.Depth(), sPuddleTexture, sSceneCapture.Sprites() };
+  const char *const samplers[] = { "sceneColor", "sceneDepth", "puddleDepth", "sceneSprites" };
+  for (int i = 0; i < 4; i++) {
+    glProgramUniform1i(program, location(samplers[i]), units[i]);
+    glActiveTexture(GL_TEXTURE0 + units[i]);
+    glBindTexture(GL_TEXTURE_2D, textures[i]);
+  }
+  glActiveTexture(GL_TEXTURE0);
+  if (!scene) return;
+  // World = M * clip + offset; the shader projects, so invert M.
+  const float *m = sCapturedScene.worldFromClip;
+  const double det = m[0] * ((double)m[4] * m[8] - (double)m[5] * m[7]) - m[1] * ((double)m[3] * m[8] - (double)m[5] * m[6])
+      + m[2] * ((double)m[3] * m[7] - (double)m[4] * m[6]);
+  float inverse[9];
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++) {
+      const int a = (j + 1) % 3, b = (j + 2) % 3, c = (i + 1) % 3, d = (i + 2) % 3;
+      inverse[i * 3 + j] = (float)(((double)m[a * 3 + c] * m[b * 3 + d] - (double)m[a * 3 + d] * m[b * 3 + c]) / det);
+    }
+  glProgramUniformMatrix3fv(program, location("sceneFromWorld"), 1, GL_TRUE, inverse);
+  glProgramUniform3fv(program, location("sceneOffset"), 1, sCapturedScene.offset);
+  const GLint *view = sCapturedScene.viewport;
+  glProgramUniform4f(program, location("sceneView"), (float)view[0] / s_MaxViewWidth, (float)view[1] / SIM_NDS_SCREEN_HEIGHT,
+      (float)view[2] / s_MaxViewWidth, (float)view[3] / SIM_NDS_SCREEN_HEIGHT);
+  glProgramUniform4f(program, location("sceneRange"), sCapturedScene.wBuffer ? 1 : 0, rain->depth[0], rain->depth[1], rain->depth[2]);
 }
 void SIM_SetFieldMist(float r, float g, float b, float strength, float base, float depth) {
   G3SIM_FlushArray();
@@ -2487,6 +2572,9 @@ void *SIM_Render(void *arg) {
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "atmosphereFog"), 0, 0, 0, 0);
   glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWorld"), 0);
   glProgramUniform1f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWetness"), 0);
+  glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "rain"), 0, 0, 0, 0);
+  sCapturedScene.last = sCapturedScene.current;
+  sCapturedScene.current = false;
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "groundMist"), 0, 0, 0, 0);
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "canopyLight"), 0, 0, 0, 0);
   glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "emitterCount"), 0);
@@ -2746,7 +2834,7 @@ int main(int argc, char *argv[]) {
     fflush(log);
   }
   G3SIM_DrawInit();
-  atexit([] { sFieldCoverage.Destroy(); s3DTarget.Destroy(); G3SIM_ClearTextureCache(); });
+  atexit([] { sFieldCoverage.Destroy(); sSceneCapture.Destroy(); s3DTarget.Destroy(); G3SIM_ClearTextureCache(); });
 
 // Init Sockets (only needed on windows)
 #ifdef SDK_BUILD_WIN64

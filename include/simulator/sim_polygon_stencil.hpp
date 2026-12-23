@@ -12,8 +12,9 @@ inline void SIM_ApplyPolygonStencil(int fieldEffectMode, int polygonId)
     // Soft PC shadows have varying fragment alpha. DS polygon-ID rejection
     // lets the first shadow's faint edge punch a hole in a later shadow.
     // Blend their coverage normally, without reading or writing that mask.
-    // Shafts of light through a canopy cross each other and the fireflies.
-    if (fieldEffectMode == 1 || fieldEffectMode == 23 || fieldEffectMode == 36) {
+    // Shafts of light through a canopy cross each other and the fireflies,
+    // and falling drops cross everything.
+    if (fieldEffectMode == 1 || fieldEffectMode == 23 || fieldEffectMode == 36 || fieldEffectMode == 37) {
         glDisable(GL_STENCIL_TEST);
     } else {
         glEnable(GL_STENCIL_TEST);

@@ -103,6 +103,34 @@ void SIM_SetFieldWorld(const float worldFromClip[9], const float offset[3], cons
 void SIM_SetFieldWaterReflection(BOOL enabled);
 // Rain on world surfaces for this field frame (0: dry). Needs SIM_SetFieldWorld.
 void SIM_SetFieldWetness(float wetness);
+// How that rain looks. Without this call the ground is only wet.
+#define SIM_RAIN_STEPS 6
+typedef struct SIMRain {
+    float fill; // how far the puddles have filled, 0 to 1; see SIM_SetFieldPuddles
+    float storm; // 0 in light rain to 1 in a thunderstorm
+    float flash; // lightning, 0 to 1
+    float drift[2]; // how far the gusts have carried the rain, in world units along x and z
+    float sky[3]; // what the puddles mirror where nothing stands behind them, as shown on screen
+    // Under a Z buffer, the view's depth (-1 to 1) at a clip w is depth[0] + depth[1] / w, or for sprites, drawn
+    // with a bias, depth[0] + (depth[1] + depth[2]) / w.
+    float depth[3];
+    // Rings where someone stepped into a puddle: world x and z, age (0 to 1, more: none) and strength.
+    float steps[SIM_RAIN_STEPS][4];
+} SIMRain;
+void SIM_SetFieldRain(const SIMRain *rain);
+// Where puddles form on the ground (field effect 26), as a wrapping window of
+// SIM_PUDDLE_CHUNKS_X x SIM_PUDDLE_CHUNKS_Z chunks of 512 world units: chunk
+// (x, z) of the world goes into slot (x mod SIM_PUDDLE_CHUNKS_X, z mod
+// SIM_PUDDLE_CHUNKS_Z). Each cell of a chunk, row by row, holds how deep a
+// puddle gets there; those deeper than 1 - SIMRain.fill (as 0 to 255) are full.
+#define SIM_PUDDLE_CELL 2 // world units
+#define SIM_PUDDLE_CHUNKS_X 3
+#define SIM_PUDDLE_CHUNKS_Z 2
+void SIM_SetFieldPuddles(int slotX, int slotZ, const u8 *depth);
+// Puddles mirror what stands behind them. Keeps the scene as drawn so far for
+// the next field frame's puddles: call it after the sprites and before the
+// falling rain.
+void SIM_CaptureFieldScene(void);
 // Drifting mist that hugs the ground below a world height (base) and thins
 // out over depth units above it. Needs SIM_SetFieldWorld.
 void SIM_SetFieldMist(float r, float g, float b, float strength, float base, float depth);

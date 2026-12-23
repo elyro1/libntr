@@ -32,6 +32,24 @@ uniform vec4 fieldContactShadow[2];
 uniform int fieldWorld;
 uniform float fieldTime;
 uniform float fieldWetness;
+// How the rain looks; see SIMRain. rain: how full the puddles are, storm,
+// lightning, and 1 while any of this is set.
+uniform vec4 rain;
+uniform vec2 rainDrift;
+uniform vec3 rainSky;
+uniform vec4 rainSteps[6];
+// How deep puddles get, in cells of 2 world units, wrapping every 3x2 chunks.
+uniform sampler2D puddleDepth;
+// The last frame's scene without the falling rain, for puddles to mirror: its
+// camera, the view's place in the texture, and how depth maps to clip w.
+uniform int sceneReady;
+uniform sampler2D sceneColor;
+uniform sampler2D sceneDepth;
+uniform sampler2D sceneSprites; // Red: a sprite, not world geometry.
+uniform mat3 sceneFromWorld;
+uniform vec3 sceneOffset;
+uniform vec4 sceneView;
+uniform vec4 sceneRange;
 uniform vec4 groundMist;
 uniform vec2 groundMistLayer; // Base height and depth.
 // Light falling through a forest canopy: its color and strength, the tint of
@@ -143,29 +161,108 @@ float CanopyLight(vec2 p, float level)
     }
     return 1.0 - shade;
 }
-// Rain drops landing on a surface, on the DS pixel grid (world units or
-// texture tiles * 16): each 7x7 pixel cell holds one expanding ring at a
-// random spot and time. Returns its brightness. reach 1 also draws rings
-// from neighboring cells that spill over; 0 only this cell's, which is
-// cheaper and enough for faint drops.
-float RainRings(vec2 pixelPosition, float time, int reach)
+// Drops hitting a surface, on the DS pixel grid (world units): a bright dot
+// that bursts into two flying specks. Each 8x8 pixel cell takes one at a time.
+// density is the share of cells that do.
+float RainImpacts(vec2 pixelPosition, float density)
 {
     ivec2 pixel = ivec2(floor(pixelPosition));
-    ivec2 cell = ivec2(floor(vec2(pixel) / 7.0));
-    float brightness = 0.0;
-    for (int dy = -reach; dy <= reach; dy++)
-        for (int dx = -reach; dx <= reach; dx++) {
+    ivec2 cell = ivec2(floor(vec2(pixel) / 8.0));
+    float clock = fieldTime * 4.2 + float(HashCell(cell + ivec2(17, 53)) & 1023u) / 1023.0 * 8.0;
+    int turn = int(clock);
+    uint h = HashCell(cell * 3 + ivec2(turn * 71, turn * 29));
+    if (float(h & 255u) >= density * 256.0) return 0.0;
+    ivec2 d = pixel - cell * 8 - 2 - ivec2(int((h >> 8) & 3u), int((h >> 10) & 3u));
+    float life = clock - float(turn);
+    if (life < 0.2) return d == ivec2(0) || d == ivec2(0, -1) ? 1.0 : 0.0;
+    int side = abs(d.x);
+    if (life < 0.42) return side == 1 && d.y == -1 ? 0.85 : 0.0;
+    if (life < 0.62) return side == 2 && d.y == -1 ? 0.45 : 0.0;
+    return 0.0;
+}
+// The rings those drops leave on a puddle: how far they shift what it mirrors
+// (in pixels) and how much their slopes catch the light.
+vec3 RainRipples(vec2 pixelPosition, float amount)
+{
+    ivec2 pixel = ivec2(floor(pixelPosition));
+    ivec2 cell = ivec2(floor(vec2(pixel) / 9.0));
+    vec2 slope = vec2(0.0);
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
             ivec2 c = cell + ivec2(dx, dy);
-            uint h = HashCell(c + ivec2(31, 77));
-            vec2 center = vec2(c * 7) + vec2(float((h & 7u) % 7u), float(((h >> 3) & 7u) % 7u)) + 0.5;
-            float life = fract(time * 0.9 + float((h >> 6) & 1023u) / 1023.0);
-            float radius = 0.5 + life * 3.5;
-            float d = length(vec2(pixel) + 0.5 - center);
-            // Half of the cells are dry at any time, so drops stay sparse.
-            float ringActive = ((h >> 20) & 1u) == 1u ? 1.0 : 0.0;
-            brightness = max(brightness, (1.0 - smoothstep(0.35, 0.75, abs(d - radius))) * (1.0 - life) * ringActive);
+            float clock = fieldTime * 1.5 + float(HashCell(c + ivec2(31, 77)) & 1023u) / 1023.0 * 8.0;
+            int turn = int(clock);
+            uint h = HashCell(c * 3 + ivec2(turn * 37, turn * 83));
+            if (float(h & 255u) >= amount * 256.0) continue;
+            vec2 center = vec2(c * 9) + vec2(float((h >> 8) & 7u), float((h >> 11) & 7u)) + 1.0;
+            float life = clock - float(turn);
+            vec2 d = vec2(pixel) + 0.5 - center;
+            d.y *= 1.2;
+            float reach = length(d), radius = 0.6 + life * 6.0;
+            float wave = 1.0 - smoothstep(0.4, 1.3, abs(reach - radius));
+            slope += d / max(reach, 0.5) * wave * (1.0 - life) * (1.0 - life);
         }
-    return brightness;
+    for (int i = 0; i < 6; i++) {
+        vec4 ring = rainSteps[i];
+        if (ring.z >= 1.0) continue;
+        vec2 d = pixelPosition - ring.xy;
+        d.y *= 1.2;
+        float reach = length(d), radius = 2.0 + ring.z * 17.0;
+        float wave = 1.0 - smoothstep(0.5, 1.8, abs(reach - radius));
+        wave += 0.6 * (1.0 - smoothstep(0.5, 1.6, abs(reach - radius * 0.55)));
+        slope += d / max(reach, 0.5) * wave * (1.0 - ring.z) * ring.w;
+    }
+    return vec3(slope * 1.6, dot(slope, vec2(-0.35, -0.94)));
+}
+// Clip w of the captured scene at a point of the view, and 1 for a sprite.
+// Anything beyond limit is as good as nothing.
+vec2 SceneDistance(vec2 uv, float limit)
+{
+    float depth = textureLod(sceneDepth, uv, 0.0).r;
+    float scale = depth * 2.0 - 1.0 - sceneRange.y;
+    float distance = sceneRange.x > 0.5 ? depth * (16777215.0 / 4096.0) : sceneRange.z / scale;
+    // Sprites only ever stand farther away than this, so most steps end here.
+    if (distance > limit) return vec2(distance, 0.0);
+    float sprite = step(0.5, textureLod(sceneSprites, uv, 0.0).r);
+    // They are drawn closer than they stand, to win against the terrain.
+    if (sceneRange.x < 0.5) distance += sprite * sceneRange.w / scale;
+    return vec2(distance, sprite);
+}
+// What stands behind a puddle, upside down in it, or alpha 0 for open sky. The
+// camera looks down so steeply that a true mirror would hardly show anything,
+// so this one follows the art: whatever rises from the ground behind the
+// puddle is turned over where it meets the ground, as the game's own
+// reflections are. Sprites and trees face the camera, so all of one is about
+// as far away as the ground it stands on; that finds its foot.
+vec4 PuddleMirror(vec3 point, vec2 shift)
+{
+    if (sceneReady == 0) return vec4(0.0);
+    vec2 away = normalize(worldFromClip[2].xz);
+    vec3 base = sceneFromWorld * (point - sceneOffset);
+    vec3 stride = sceneFromWorld * vec3(away.x, 0.0, away.y);
+    vec2 start = base.xy / base.z;
+    float previous = 0.0;
+    for (int i = 1; i <= 24; i++) {
+        float far = float(i) + 0.03 * float(i * i);
+        vec3 foot = base + stride * far;
+        vec2 ndc = start + (foot.xy / foot.z - start) * 2.0;
+        if (ndc.y >= 1.0) break;
+        vec2 found = SceneDistance(sceneView.xy + (ndc * 0.5 + 0.5) * sceneView.zw, foot.z);
+        float distance = found.x;
+        // In front of its foot's ground, but not in front of the puddle.
+        if (distance <= foot.z && distance > base.z - 2.0) {
+            // Its foot, more exactly than the steps find it.
+            // Frames leave about two rows empty below a sprite's feet.
+            float exact = clamp((distance - base.z) / max(stride.z, 0.001), previous, far) + found.y * 1.5;
+            foot = base + stride * exact;
+            ndc = start + (foot.xy / foot.z - start) * 2.0;
+            vec2 uv = sceneView.xy + (ndc * 0.5 + 0.5) * sceneView.zw;
+            uv += shift * vec2(sceneView.z / 256.0, sceneView.w / 192.0);
+            return vec4(textureLod(sceneColor, uv, 0.0).rgb, (1.0 - smoothstep(20.0, 40.0, far) * 0.6) * mix(0.78, 1.0, found.y));
+        }
+        previous = far;
+    }
+    return vec4(0.0);
 }
 
 float ArenaLuma(vec3 c)
@@ -736,7 +833,7 @@ void main()
     vec3 emitted = vec3(0.0);
     vec3 waterGlow = vec3(0.0);
     float waterLight = 0.0;
-    if ((fieldEffectMode > 0 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36) {
+    if ((fieldEffectMode > 0 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 37) {
         vec2 p = fragTexCoord * 2.0 - 1.0;
         float radius = length(p);
         float opacity = 0.0;
@@ -772,7 +869,7 @@ void main()
             opacity = shimmer + sparkle * 0.85;
             // Rain drops on water and puddles.
             if (fieldWetness > 0.0)
-                opacity += RainRings(fragTexCoord * 16.0, fieldTime + 0.37, 1) * 0.55 * clamp(fieldWetness, 0.0, 1.0);
+                opacity += length(RainRipples(fragTexCoord * 16.0, mix(0.38, 0.78, rain.y)).xy) * 0.30 * clamp(fieldWetness, 0.0, 1.0);
         } else if (fieldEffectMode == 7) {
             opacity = exp(-dot(p,p) * 3.5) * fieldEffectPhase;
         } else if (fieldEffectMode == 17) {
@@ -793,6 +890,10 @@ void main()
             float rays = CanopyRays(p.y, world.x);
             opacity = smoothstep(0.0, 0.45, along) * (1.0 - smoothstep(0.62, 1.0, along))
                 * (1.0 - smoothstep(0.35, 1.0, abs(p.y))) * (0.30 + 1.1 * rays) * fieldEffectPhase;
+        } else if (fieldEffectMode == 37) {
+            // Falling drop: t runs down it, from a fading tail to a bright head.
+            float along = (p.y + 1.0) * 0.5;
+            opacity = along * along * (1.0 - smoothstep(0.90, 1.0, along)) * (1.0 - smoothstep(0.35, 1.0, abs(p.x))) * fieldEffectPhase;
         } else {
             float life = clamp(min(fieldEffectPhase * 5.0, (1.0 - fieldEffectPhase) * 5.0), 0.0, 1.0);
             if (fieldEffectMode == 5) {
@@ -1425,50 +1526,46 @@ void main()
         }
     }
     // Rain on world surfaces. The world position's screen-space derivatives
-    // give the surface normal.
-    // Everything darkens and gets richer; up-facing paths and sand (mode 26)
-    // collect puddles that mirror the sky and catch rain drops.
+    // give the surface normal. Everything darkens and gets richer, and drops
+    // burst on it. Up-facing paths and sand (mode 26) collect puddles.
+    float puddle = 0.0, puddleLevel = 0.0, rainGlint = 0.0, sheen = 0.0;
+    vec2 rainPixel = floor(world.xz) + 0.5;
     if (fieldSurface == 1 && fieldWetness > 0.0 && hasWorld
-        && (fieldEffectMode == 0 || fieldEffectMode == 8 || fieldEffectMode == 21 || fieldEffectMode == 22 || fieldEffectMode == 26)) {
+        && (fieldEffectMode == 0 || fieldEffectMode == 8 || fieldEffectMode == 21 || fieldEffectMode == 22 || fieldEffectMode == 26
+            || fieldEffectMode == 27 || fieldEffectMode == 38 || fieldEffectMode == 39)) {
         vec3 n = normalize(cross(dFdx(world), dFdy(world)));
         if (dot(n, cameraWorld - world) < 0.0) n = -n;
         float wet = clamp(fieldWetness, 0.0, 1.0);
         vec3 c = shadedColor.rgb;
         float luma = dot(c, vec3(0.25, 0.5, 0.25));
-        c = mix(c, max(mix(vec3(luma), c, 1.35) * 0.86, vec3(0.0)), wet);
-        // Puddles sit on the DS pixel grid, like the art.
-        vec2 pixel = floor(world.xz) + 0.5;
         float up = smoothstep(0.80, 0.95, n.y);
-        // A puddle sits inside one 16-unit tile, so it never runs into a
-        // neighboring tile of another material: a quarter of the tiles hold
-        // one, at most 7.3 units from the tile's center, with a ragged edge.
-        // Only up-facing puddle ground (mode 26) works this out.
-        float puddle = 0.0, rim = 0.0;
-        if (fieldEffectMode == 26 && up > 0.0) {
-            ivec2 tile = ivec2(floor(world.xz / 16.0));
-            uint th = HashCell(tile + ivec2(53, 11));
-            if ((th & 3u) == 0u) {
-                vec2 center = vec2(tile) * 16.0 + 8.0 + (vec2(float(th & 7u), float((th >> 3) & 7u)) / 7.0 - 0.5) * 3.0;
-                float size = 3.5 + float((th >> 6) & 3u) * 0.5;
-                float aspect = 1.0 + float((th >> 8) & 3u) * 0.15;
-                vec2 offset = pixel - center;
-                float d = length(vec2(offset.x, offset.y * aspect));
-                // Only near the edge does the ragged outline matter.
-                if (d < size + 1.0)
-                    d += (ValueNoise(pixel, 3.0) - 0.5) * 1.5;
-                puddle = up * step(d, size) * wet;
-                rim = step(size - 1.0, d);
-            }
+        c = mix(c, max(mix(vec3(luma), c, 1.30) * mix(0.86, 0.80, up), vec3(0.0)), wet);
+        // Gusts sweep across the ground as bands of heavier rain.
+        float gust = smoothstep(0.30, 0.75, ValueNoise(rainPixel - rainDrift, 74.0));
+        if (rain.w > 0.0) {
+            float density = mix(0.16 + 0.22 * gust, 0.34 + 0.56 * gust, rain.y) * wet;
+            // Slopes, leaves and walls are seen edge-on; use the screen's rows.
+            vec2 spot = up > 0.5 ? world.xz : vec2(world.x, world.z * 0.86 - world.y * 0.5);
+            rainGlint = RainImpacts(spot, up > 0.5 ? density : density * 0.55) * mix(0.17, 0.30, up);
         }
-        if (puddle > 0.0) {
-            // Like the game's own puddles: light sky blue over the ground, more
-            // opaque along the edge, with rain drops landing in it.
-            float rings = RainRings(pixel, fieldTime, 1);
-            vec3 water = mix(c * 0.85, vec3(0.60, 0.84, 0.97), mix(0.43, 0.68, rim)) + rings * 0.18;
-            c = mix(c, water, puddle);
-        } else if (up > 0.0) {
-            // Faint drops on all other wet ground.
-            c += RainRings(pixel, fieldTime, 0) * 0.03 * up * wet;
+        if (fieldEffectMode == 38 && rain.x > 0.0) {
+            // A pond painted into the ground: its water is the blue part.
+            vec3 art = useTexture == 1 ? texel.rgb : vec3(0.0);
+            puddle = smoothstep(1.15, 1.35, art.b / max(art.r, 0.01)) * wet;
+            puddleLevel = 1.0;
+        }
+        // Open water takes the color of the clouds.
+        float open = fieldEffectMode == 27 ? 1.0 : 0.0;
+        if (fieldEffectMode == 39 && useTexture == 1) open = smoothstep(1.15, 1.45, texel.b / max(texel.r, 0.01));
+        if (open > 0.0)
+            c = mix(c, vec3(luma) * mix(vec3(0.80, 1.00, 1.22), vec3(0.78, 0.92, 1.06), rain.y), (0.28 + 0.22 * rain.y) * wet * open);
+        if (fieldEffectMode == 26 && up > 0.0 && rain.x > 0.0) {
+            float level = texture(puddleDepth, rainPixel / vec2(1536.0, 1024.0)).r + rain.x - 1.0;
+            puddleLevel = level;
+            puddle = up * step(0.0, level) * wet;
+            // The ground is soaked around a puddle and darkest at its edge.
+            c *= 1.0 - 0.26 * smoothstep(-0.16, 0.0, level) * wet;
+            sheen = up * wet;
         }
         shadedColor.rgb = c;
     }
@@ -1476,6 +1573,27 @@ void main()
     // warm, take over from the night grade as far as the light reaches.
     vec3 warmLit = shadedColor.rgb * vec3(1.05, 0.86, 0.62);
     if (!selfTinted) shadedColor.rgb = Grade(shadedColor.rgb);
+    // Wet ground and puddles show light that is already graded.
+    if (puddle > 0.0) {
+        vec3 ripple = RainRipples(rainPixel, mix(0.42, 0.85, rain.y));
+        // The wind ruffles the surface a little between the drops.
+        vec2 shift = ripple.xy + vec2(sin(rainPixel.y * 0.9 + fieldTime * 2.6) * 0.45, 0.0);
+        // Clouds pass over, seen at the depth of the sky.
+        float cloud = ValueNoise(rainPixel * vec2(1.0, 1.5) + ripple.xy * 5.0 + vec2(5.0, -3.0) * fieldTime, 38.0);
+        // Water has a color of its own, or it looks like metal; storms gray it.
+        vec3 tint = mix(vec3(0.67, 0.90, 1.02), vec3(0.80, 0.94, 1.04), rain.y);
+        vec3 sky = rainSky * tint * (0.74 + 0.40 * cloud);
+        vec4 mirror = PuddleMirror(vec3(rainPixel.x, world.y, rainPixel.y), shift);
+        vec3 image = mix(sky, mirror.rgb * mix(tint, vec3(1.0), 0.35) * 0.80 + sky * 0.20, mirror.a * 0.80);
+        // The ground shows through, most of all in the shallows at the edge.
+        float cover = mix(0.34, mix(0.68, 0.78, rain.y), smoothstep(0.0, 0.14, puddleLevel));
+        vec3 water = mix(shadedColor.rgb * tint * 0.78, image, cover);
+        water += rainSky * (max(ripple.z, 0.0) * 0.55 - max(-ripple.z, 0.0) * 0.28);
+        shadedColor.rgb = mix(shadedColor.rgb, water, puddle);
+    } else if (sheen > 0.0) {
+        shadedColor.rgb = mix(shadedColor.rgb, rainSky, 0.09 * sheen);
+    }
+    shadedColor.rgb += (rainSky * 0.7 + 0.3 * dot(rainSky, vec3(0.33))) * rainGlint;
     // Under a canopy. Following the light down to the forest floor puts trees,
     // characters and the ground beneath them in the same beam. Shadows and
     // other overlays only darken or tint what is already lit.
@@ -1508,7 +1626,7 @@ void main()
             float wisps = ValueNoise(p + vec2(7.0, 2.0) * fieldTime, 90.0) * 0.6 + ValueNoise(p + vec2(-4.0, 5.0) * fieldTime, 31.0) * 0.4;
             mist = clamp(groundMist.a * low * smoothstep(0.25, 0.75, wisps), 0.0, 1.0);
         }
-        bool overlay = (fieldEffectMode >= 1 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 23 || fieldEffectMode == 24 || fieldEffectMode == 36;
+        bool overlay = (fieldEffectMode >= 1 && fieldEffectMode <= 7) || fieldEffectMode == 17 || fieldEffectMode == 23 || fieldEffectMode == 24 || fieldEffectMode == 36 || fieldEffectMode == 37;
         if (overlay) shadedColor.a *= 1.0 - mist;
         else shadedColor.rgb = mix(shadedColor.rgb, Grade(groundMist.rgb), mist);
     }
@@ -1524,7 +1642,8 @@ void main()
     color = shadedColor;
     // Ground pools and other translucent glows neither emit nor occlude light.
     emission = vec4(emitted * fieldEmissionWeight, fieldEffectMode == 7 ? 0.0 : shadedColor.a);
-    fogData = vec4(0.0);
+    // Without fog the color is free to tell sprites apart; see sceneSprites.
+    fogData = vec4(rain.w > 0.0 && fieldSurface == 0 ? 1.0 : 0.0, 0.0, 0.0, 0.0);
     if(useFog == 1) {
         float fogFactor = 0.0;
         if(fogDepth < fogDepthBoundary[0]) {
