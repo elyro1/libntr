@@ -306,12 +306,16 @@ void SIM_procPXI(void)
             				    break;
 
             				case SND_COMMAND_INVALIDATE_SEQ:
+                                // The sound heap reuses this memory next, so anything still playing from it has to stop
+                                SND_InvalidateSeq7((const void *)sndCommandList->arg[0], (const void *)sndCommandList->arg[1]);
             				    break;
 
             				case SND_COMMAND_INVALIDATE_BANK:
+                                SND_InvalidateBank7((const void *)sndCommandList->arg[0], (const void *)sndCommandList->arg[1]);
             				    break;
 
             				case SND_COMMAND_INVALIDATE_WAVE:
+                                SND_InvalidateWave((const void *)sndCommandList->arg[0], (const void *)sndCommandList->arg[1]);
             				    break;
 
             				case SND_COMMAND_SHARED_WORK:
