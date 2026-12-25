@@ -140,11 +140,12 @@ void SIM_procPXI(void)
             				    break;
 
             				case SND_COMMAND_PLAYER_PARAM:
-
+                                SNDi_SetPlayerParam7(sndCommandList->arg[0], sndCommandList->arg[1], sndCommandList->arg[2], sndCommandList->arg[3]);
             				    break;
 
             				case SND_COMMAND_TRACK_PARAM:
-
+                                // arg[0] packs the player number (low 24 bits) and the field size (high 8 bits)
+                                SNDi_SetTrackParam7(sndCommandList->arg[0] & 0xFFFFFF, sndCommandList->arg[1], sndCommandList->arg[2], sndCommandList->arg[3], (sndCommandList->arg[0] >> 24) & 0xFF);
             				    break;
 
             				case SND_COMMAND_MUTE_TRACK:
