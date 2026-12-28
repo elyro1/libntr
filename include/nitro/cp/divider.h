@@ -16,17 +16,35 @@ static inline void CP_SetDivControl (u16 parameter)
 	reg_CP_DIVCNT = parameter;
 }
 
+#ifdef SDK_PORT
+// The hardware divides signed in every mode. A divisor of 0 gives 1 with the sign opposite to the dividend's and leaves
+// the dividend as the remainder; the one overflow wraps. A PC's division ends the program in both cases.
+static inline void CP_SetDivResult_NS_ (s64 numer, s64 denom)
+{
+	s64 quotient, remainder;
+
+	if (denom == 0) {
+		quotient = numer < 0 ? 1 : -1;
+		remainder = numer;
+	} else if (denom == -1) {
+		quotient = (s64)(0 - (u64)numer);
+		remainder = 0;
+	} else {
+		quotient = numer / denom;
+		remainder = numer % denom;
+	}
+
+	*(REGType64 *)REG_DIV_RESULT_ADDR = quotient;
+	*(REGType64 *)REG_DIVREM_RESULT_ADDR = remainder;
+}
+#endif
+
 static inline void CP_SetDivImm32_32_NS_ (u32 numer, u32 denom)
 {
 	*(REGType32 *)REG_DIV_NUMER_ADDR = numer;
 	*(REGType64 *)REG_DIV_DENOM_ADDR = denom;
 	#ifdef SDK_PORT
-	if(denom == 0)
-	{
-	    return;
-	}
-	*(REGType64 *)REG_DIV_RESULT_ADDR = numer / denom;
-	*(REGType64 *)REG_DIVREM_RESULT_ADDR = numer % denom;
+	CP_SetDivResult_NS_((s32)numer, (s32)denom);
 	#endif
 }
 
@@ -39,12 +57,7 @@ static inline void CP_SetDivImm64_32_NS_ (u64 numer, u32 denom)
 	*(REGType64 *)REG_DIV_NUMER_ADDR = numer;
 	*(REGType64 *)REG_DIV_DENOM_ADDR = denom;
 	#ifdef SDK_PORT
-	if(denom == 0)
-	{
-	    return;
-	}
-	*(REGType64 *)REG_DIV_RESULT_ADDR = numer / denom;
-	*(REGType64 *)REG_DIVREM_RESULT_ADDR = numer % denom;
+	CP_SetDivResult_NS_(numer, denom);
 	#endif
 }
 
@@ -53,12 +66,7 @@ static inline void CP_SetDivImm64_64_NS_ (u64 numer, u64 denom)
 	*(REGType64 *)REG_DIV_NUMER_ADDR = numer;
 	*(REGType64 *)REG_DIV_DENOM_ADDR = denom;
 	#ifdef SDK_PORT
-	if(denom == 0)
-	{
-	    return;
-	}
-	*(REGType64 *)REG_DIV_RESULT_ADDR = numer / denom;
-	*(REGType64 *)REG_DIVREM_RESULT_ADDR = numer % denom;
+	CP_SetDivResult_NS_((s64)numer, (s64)denom);
 	#endif
 }
 
@@ -91,28 +99,12 @@ static inline void CP_SetDiv64_32 (u64 numer, u32 denom)
 {
 	reg_CP_DIVCNT = CP_DIV_64_32BIT_MODE;
 	CP_SetDivImm64_32_NS_(numer, denom);
-	#ifdef SDK_PORT
-	if(denom == 0)
-	{
-	    return;
-	}
-	*(REGType64 *)REG_DIV_RESULT_ADDR = (s64)numer / (s32)denom;
-	*(REGType64 *)REG_DIVREM_RESULT_ADDR = (s64)numer % (s64)denom;
-	#endif
 }
 
 static inline void CP_SetDiv64_64 (u64 numer, u64 denom)
 {
 	reg_CP_DIVCNT = CP_DIV_64_64BIT_MODE;
 	CP_SetDivImm64_64_NS_(numer, denom);
-	#ifdef SDK_PORT
-	if(denom == 0)
-	{
-	    return;
-	}
-	*(REGType64 *)REG_DIV_RESULT_ADDR = (s64)numer / (s64)denom;
-	*(REGType64 *)REG_DIVREM_RESULT_ADDR = (s64)numer % (s64)denom;
-	#endif
 }
 
 static inline s32 CP_IsDivBusy (void)
