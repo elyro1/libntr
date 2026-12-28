@@ -5,6 +5,7 @@
 #include "gui_internal.hpp"
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
 #include "simulator/sim_layered_fs.h"
+#include "simulator/sim_ctrdg.h"
 #endif
 
 namespace SIM::GUI {
@@ -105,6 +106,34 @@ void GeneralContents() {
         SIM_Audio_SetMasterVolume(config->masterVolume);
         changed = true;
     }
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    SettingsRow("GBA Slot-2", "Put your .gba ROM and matching 128 KiB .sav in the ctrdg folder next to the game. "
+        "Restart to apply. Migration changes both saves and creates numbered backups.");
+    if (ImGui::BeginCombo("##Slot2", config->agbRom[0] ? config->agbRom : "Empty")) {
+        if (ImGui::Selectable("Empty", !config->agbRom[0])) {
+            config->agbRom[0] = 0;
+            changed = true;
+        }
+        auto roms = Slot2::Discover();
+        if (roms.empty()) {
+            ImGui::TextDisabled("No .gba files in ctrdg/");
+            static bool createFailed;
+            if (ImGui::Button("Create ctrdg folder")) {
+                std::error_code error;
+                std::filesystem::create_directory("ctrdg", error);
+                createFailed = bool(error);
+            }
+            if (createFailed) ImGui::TextWrapped("Could not create ctrdg/. Check the game folder permissions.");
+        }
+        for (const auto &rom : roms) {
+            if (ImGui::Selectable(rom.c_str(), rom == config->agbRom)) {
+                SDL_strlcpy(config->agbRom, rom.c_str(), sizeof(config->agbRom));
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+#endif
     ImGui::EndTable();
     if (changed) SIM_Config_SaveConfigFile(config);
 }

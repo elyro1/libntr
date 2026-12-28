@@ -1,3 +1,6 @@
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+#include <simulator/sim_ctrdg.h>
+#endif
 #include <nitro.h>
 
 u32 CTRDGi_ReadAgbFlashCore(CTRDGTaskInfo *arg);
@@ -170,6 +173,9 @@ u16 CTRDGi_PollingSR1MCOMMON (u16 phase, u8 *adr, u16 lastData)
 
 u32 CTRDGi_ReadAgbFlashCore (CTRDGTaskInfo *arg)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_ReadFlash(arg->sec_num, arg->offset, arg->dst, arg->size) ? 0 : 1;
+#endif
 	u8 *src;
 	MICartridgeRamCycle ram_cycle;
 	CTRDGTaskInfo p = *arg;
@@ -211,6 +217,9 @@ static u32 CTRDGi_VerifyFlashSectorCore (u8 *src, u8 *tgt, u32 size)
 
 u32 CTRDGi_VerifyAgbFlashCore (CTRDGTaskInfo *arg)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_VerifyFlash(arg->sec_num, arg->data, arg->size) ? 0 : 1;
+#endif
 	u8 *tgt;
 	u32 result;
 	MICartridgeRamCycle ram_cycle;
@@ -240,6 +249,9 @@ u32 CTRDGi_VerifyAgbFlashCore (CTRDGTaskInfo *arg)
 
 u32 CTRDGi_WriteAndVerifyAgbFlashSectorCore (CTRDGTaskInfo *arg)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	if (arg->size > 4096) return 1;
+#endif
 	u16 retry;
 	u32 result;
 	CTRDGTaskInfo p = *arg;
@@ -274,18 +286,27 @@ void CTRDG_ReadAgbFlash (u16 sec_num, u32 offset, u8 *dst, u32 size)
 
 u16 CTRDG_EraseAgbFlashChip (void)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return 1;
+#endif
 	u16 result = (*CTRDGi_EraseAgbFlashChip)();
 	return result;
 }
 
 u16 CTRDG_EraseAgbFlashSector (u16 secNo)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return 1;
+#endif
 	u16 result = (*CTRDGi_EraseAgbFlashSector)(secNo);
 	return result;
 }
 
 u16 CTRDG_WriteAgbFlashSector (u16 secNo, u8 *src)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_WriteSector(secNo, src) ? 0 : 1;
+#endif
 	u16 result = (*CTRDGi_WriteAgbFlashSector)(secNo, src);
 	return result;
 }
@@ -327,16 +348,32 @@ void CTRDG_ReadAgbFlashAsync (u16 sec_num, u32 offset, u8 *dst, u32 size, CTRDG_
 
 void CTRDG_EraseAgbFlashChipAsync (CTRDG_TASK_FUNC callback)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	CTRDGTaskInfo info = { 0 };
+	info.result = 1;
+	if (callback) callback(&info);
+	return;
+#endif
 	(*CTRDGi_EraseAgbFlashChipAsync)(callback);
 }
 
 void CTRDG_EraseAgbFlashSectorAsync (u16 secNo, CTRDG_TASK_FUNC callback)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	CTRDGTaskInfo info = { 0 };
+	info.result = 1;
+	if (callback) callback(&info);
+	return;
+#endif
 	(*CTRDGi_EraseAgbFlashSectorAsync)(secNo, callback);
 }
 
 void CTRDG_WriteAgbFlashSectorAsync (u16 secNo, u8 *src, CTRDG_TASK_FUNC callback)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	CTRDG_WriteAndVerifyAgbFlashAsync(secNo, src, 4096, callback);
+	return;
+#endif
 	(*CTRDGi_WriteAgbFlashSectorAsync)(secNo, src, callback);
 }
 

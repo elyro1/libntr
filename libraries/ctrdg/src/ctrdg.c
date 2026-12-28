@@ -1,3 +1,6 @@
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+#include <simulator/sim_ctrdg.h>
+#endif
 #include <nitro/ctrdg.h>
 
 #include <../include/ctrdg_work.h>
@@ -83,6 +86,9 @@ BOOL CTRDG_IsOptionCartridge (void)
 
 BOOL CTRDGi_IsAgbCartridgeAtInit (void)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_IsInserted();
+#endif
 	CTRDGModuleInfo *cip = CTRDGi_GetModuleInfoAddr();
 	return cip->isAgbCartridge;
 }
@@ -100,6 +106,11 @@ u32 CTRDG_GetAgbGameCode (void)
 
 u32 CTRDGi_GetAgbGameCodeAtInit (void)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	u32 code = 0;
+	SIM_CTRDG_Copy((const void *)0x080000ac, &code, sizeof(code));
+	return code;
+#endif
 	CTRDGModuleInfo *cip = CTRDGi_GetModuleInfoAddr();
 	u32 retval = FALSE;
 
@@ -123,6 +134,11 @@ u16 CTRDG_GetAgbMakerCode (void)
 
 u16 CTRDGi_GetAgbMakerCodeAtInit (void)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	u16 code = 0;
+	SIM_CTRDG_Copy((const void *)0x080000b0, &code, sizeof(code));
+	return code;
+#endif
 	CTRDGModuleInfo *cip = CTRDGi_GetModuleInfoAddr();
 	u16 retval = FALSE;
 
@@ -135,6 +151,9 @@ u16 CTRDGi_GetAgbMakerCodeAtInit (void)
 
 BOOL CTRDG_IsPulledOut (void)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return FALSE;
+#endif
 	CTRDGModuleInfo *cip = CTRDGi_GetModuleInfoAddr();
 
 #if SDK_VERSION_MAJOR == 5
@@ -170,6 +189,9 @@ BOOL CTRDG_IsOptionCartridgePulledOut (void)
 
 BOOL CTRDG_IsExisting (void)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_IsInserted();
+#endif
 	#if (SDK_VERSION_MAJOR == 5) && defined(SDK_TWLLTD)
 	return FALSE;
 	#endif
@@ -285,6 +307,9 @@ BOOL CTRDG_DmaCopy32 (u32 dmaNo, const void *src, void *dest, u32 size)
 
 BOOL CTRDG_CpuCopy8 (const void *src, void *dest, u32 size)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_Copy(src, dest, size);
+#endif
 	if (HW_CTRDG_ROM <= (u32)dest && (u32)dest < HW_CTRDG_RAM_END) {
 		return CTRDGi_CopyCommon(0, (const void *)dest, (void *)src, size,
 		                         CTRDGi_FORWARD_CPU8);
@@ -305,6 +330,9 @@ BOOL CTRDG_CpuCopy32 (const void *src, void *dest, u32 size)
 
 BOOL CTRDGi_CopyCommon (u32 dmaNo, const void *src, void *dest, u32 size, u32 forwardType)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	return SIM_CTRDG_Copy(src, dest, size);
+#endif
 	if (!CTRDG_IsExisting()) {
 		return FALSE;
 	}
@@ -385,6 +413,14 @@ BOOL CTRDG_Write32 (u32 *address, u32 data)
 
 BOOL CTRDGi_AccessCommon (void *address, u32 data, void *rdata, u32 accessType)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	switch (accessType) {
+	case CTRDGi_ACCESS_READ8: return SIM_CTRDG_Copy(address, rdata, 1);
+	case CTRDGi_ACCESS_READ16: return SIM_CTRDG_Copy(address, rdata, 2);
+	case CTRDGi_ACCESS_READ32: return SIM_CTRDG_Copy(address, rdata, 4);
+	default: return FALSE;
+	}
+#endif
 	if (!CTRDG_IsExisting()) {
 		return FALSE;
 	}

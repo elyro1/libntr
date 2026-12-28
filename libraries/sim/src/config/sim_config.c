@@ -95,6 +95,15 @@ static int IniHandler(void* user, const char* section, const char* name,
         SET_BOOL(config->layeredFS);
     }
 
+    if (MATCH("Slot2", "Rom")) {
+        if (strlen(value) >= sizeof(config->agbRom) || strpbrk(value, "/\\:\r\n")) {
+            SIM_ConfigCheck_BadValue(&sCheck, section, name, value, line, "a filename in ctrdg");
+            config->agbRom[0] = 0;
+        } else {
+            strcpy(config->agbRom, value);
+        }
+    }
+
     // General section
     if(MATCH("General", "InternalResolutionScale")) {
         int scale = config->internalResolutionScale;
@@ -549,6 +558,7 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
     aConfig->menuScalePercent = 0;
     aConfig->pauseWhileMenuOpen = FALSE;
     aConfig->layeredFS = FALSE;
+    aConfig->agbRom[0] = 0;
     aConfig->graphicsStats = FALSE;
     aConfig->padSettings.touchCursor = FALSE;
     aConfig->padSettings.touchJoyKey = SIM_CONFIG_JOY_INVALID_KEY;
@@ -743,6 +753,7 @@ static void WriteConfig(SIM_ConfigText *configFile, const SIM_config_type *aConf
     SIM_ConfigText_Printf(configFile, "Mode=%d\n", aConfig->netSettings.mode);
     SIM_ConfigText_Printf(configFile, "ServerIp=%s\n", aConfig->netSettings.serverIp);
     SIM_ConfigText_Printf(configFile, "\n");
+    SIM_ConfigText_Printf(configFile, "[Slot2]\nRom=%s\n\n", aConfig->agbRom);
     SIM_ConfigText_Printf(configFile, "[Mods]\n");
     SIM_ConfigText_Printf(configFile, "Enabled=%s\n", BoolToString(aConfig->layeredFS));
 }

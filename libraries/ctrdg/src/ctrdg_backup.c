@@ -1,3 +1,6 @@
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+#include <simulator/sim_ctrdg.h>
+#endif
 #include <nitro.h>
 
 extern const CTRDGiFlashTypePlus defaultFlash1M;
@@ -34,6 +37,12 @@ static const u16 readidtime[] = {
 
 u16 CTRDG_IdentifyAgbBackup (CTRDGBackupType type)
 {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	if (type != CTRDG_BACKUP_TYPE_FLASH_1M || !SIM_CTRDG_LoadFlash())
+		return 1;
+	AgbFlash = &defaultFlash1M.type;
+	return 0;
+#endif
 	u16 result = 1;
 	u16 flashID;
 	const CTRDGiFlashTypePlus *const *flp;

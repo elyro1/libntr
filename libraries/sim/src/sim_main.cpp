@@ -45,6 +45,7 @@ extern "C" int NitroSpMain(void *arg);
 #include <simulator/sim_gui.hpp>
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
 #include <simulator/sim_layered_fs.h>
+#include <simulator/sim_ctrdg.h>
 #endif
 #include <simulator/sim_touch_cursor.hpp>
 #include <simulator/sim_net.h>
@@ -2784,6 +2785,7 @@ int main(int argc, char *argv[]) {
   SIM_Crash_Install(s_SIM_config.crashHandler, s_SIM_config.stallWatchdogSeconds);
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
   SIM::LayeredFS::Init(s_SIM_config.layeredFS);
+  SIM::Slot2::Init(s_SIM_config.agbRom);
 #endif
 
   // Initialize Nitro registers

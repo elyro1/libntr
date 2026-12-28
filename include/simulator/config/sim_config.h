@@ -92,6 +92,7 @@ typedef struct {
     SIM_config_net_settings_type netSettings; /* Net Settings */
     BOOL layeredFS;
     BOOL graphicsStats;
+    char agbRom[160]; /* Filename in ctrdg, empty for an unused Slot-2 */
 } SIM_config_type;
 
 #ifdef __cplusplus
