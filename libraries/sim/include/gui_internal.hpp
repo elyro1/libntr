@@ -6,6 +6,7 @@ void GeneralContents();
 void DeveloperLayoutContents();
 void DiagnosticsContents();
 void ModsContents();
+bool TextureCacheViewer();
 void GraphicsTimingContents();
 void FastForwardContents();
 void AppNetInit();

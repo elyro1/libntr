@@ -16,6 +16,7 @@
 #include <string.h>
 #include <unordered_map>
 #include <vector>
+#include "texture_cache.hpp"
 
 #ifdef SDK_BUILD_LINUX
 #include <signal.h>
@@ -33,13 +34,25 @@ struct G3Texture {
     GLuint id = 0;
     bool smooth = false;
     u32 width, height, format, color0, refs = 0;
-    u64 used;
+    u64 serial, used;
     std::vector<u8> source, palette;
     // The color its brightest texels glow in, for water reflections.
     float glow[3] = { 1, 1, 1 };
 };
 static std::unordered_multimap<u64, G3Texture *> sGPUTextures;
 static u64 sGPUBytes, sSourceBytes, sTextureUse, sUploadedBytes;
+
+void SIM::G3::InspectTextures(std::vector<TextureInfo> &entries)
+{
+    entries.clear();
+    entries.reserve(sGPUTextures.size());
+    for (const auto &[key, texture] : sGPUTextures) {
+        entries.push_back({texture->serial, texture->used, key,
+                           texture->id, texture->width, texture->height, texture->format,
+                           (u32)texture->source.size(), (u32)texture->palette.size()});
+    }
+}
+
 static u64 G3SIM_TextureBudget() {
     const char *value = getenv("PLATINUM_GPU_CACHE_MB");
     unsigned long mb = value ? strtoul(value, nullptr, 10) : 64;
@@ -926,6 +939,8 @@ static G3Texture *G3SIM_AcquireTexture() {
             SIM_ProfileAdd(SIM_PROFILE_TEXTURE_HITS, 1);
         } else {
             texture = new G3Texture;
+            // GL names can be recycled after eviction. The first use uniquely identifies this upload.
+            texture->serial = sTextureUse + 1;
             texture->width = s_texImageParam.textureSSize;
             texture->height = s_texImageParam.textureTSize;
             texture->format = s_texImageParam.textureFormat;

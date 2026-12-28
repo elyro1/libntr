@@ -17,6 +17,7 @@ static bool sManualPause;
 static bool sInputReset;
 static bool sFocusPanel;
 static bool sShowImGuiDemo;
+static bool sShowTextures;
 static bool sSuppressedKeys[SDL_NUM_SCANCODES];
 static bool sStackSettings;
 static Page sPage = Page::General;
@@ -55,6 +56,7 @@ bool ConsumeInputReset() {
 void SelectPage(Page page) {
     if (page < Page::General || page >= Page::Count || page == sPage) return;
     sPage = page;
+    sShowTextures = false;
     AppPadProcessEvent(nullptr, false);
 }
 
@@ -72,6 +74,7 @@ static void SetEnabled(bool enabled) {
         ImGui::GetIO().ClearInputKeys();
         ImGui::GetIO().ClearEventsQueue();
         sShowImGuiDemo = false;
+        sShowTextures = false;
         ImGuiFileDialog::Instance()->Close();
         sFileDialogCallback = nullptr;
     }
@@ -171,6 +174,9 @@ static void DeveloperContents() {
     ImGui::Checkbox("Manual pause", &sManualPause);
     ImGui::EndDisabled();
     ImGui::TextWrapped("Manual pause stays active after closing settings.");
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    if (ImGui::Button("View 3D texture cache")) sShowTextures = true;
+#endif
     DeveloperLayoutContents();
     DiagnosticsContents();
     ProjectPage(Page::Developer);
@@ -216,7 +222,7 @@ static void FileDialog() {
 }
 
 void Main() {
-    if (!sEnabled) return;
+    if (!sEnabled || sShowTextures) return;
     auto *viewport = ImGui::GetMainViewport();
     const ImVec2 size(std::min(980.0f * sScale, viewport->WorkSize.x * .96f),
                       std::min(710.0f * sScale, viewport->WorkSize.y * .94f));
@@ -364,7 +370,10 @@ bool ProcessEvent(SDL_Event *event) {
     if (event->type == SDL_KEYDOWN && !event->key.repeat &&
         event->key.keysym.sym == SDLK_ESCAPE && !ImGui::GetIO().WantTextInput &&
         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-        if (!ProjectBack(sPage)) SetEnabled(false);
+        if (sShowTextures) {
+            sShowTextures = false;
+            sFocusPanel = true;
+        } else if (!ProjectBack(sPage)) SetEnabled(false);
         return true;
     }
     ImGui_ImplSDL2_ProcessEvent(event);
@@ -386,6 +395,13 @@ bool ProcessEvent(SDL_Event *event) {
 }
 
 void Render() {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    // DrawEngine and VBlank can evict textures between Main and Render.
+    if (sShowTextures && !TextureCacheViewer()) {
+        sShowTextures = false;
+        sFocusPanel = true;
+    }
+#endif
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }

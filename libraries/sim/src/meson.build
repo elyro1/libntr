@@ -26,7 +26,7 @@ libsim_srcs = files(
 libsim_vars_srcs = files('sim_vars.c')
 
 if build_target == 'linux' or build_target == 'win64'
-    libsim_srcs += files('sim_layered_fs.cpp')
+    libsim_srcs += files('sim_layered_fs.cpp', 'sim_gui_textures.cpp')
 endif
 
 # Vendored code, built without warnings.
