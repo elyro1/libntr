@@ -42,6 +42,18 @@ struct G3Texture {
 static std::unordered_multimap<u64, G3Texture *> sGPUTextures;
 static u64 sGPUBytes, sSourceBytes, sTextureUse, sUploadedBytes;
 
+static SIM::G3::GraphicsStats sStats;
+
+SIM::G3::GraphicsStats SIM::G3::FinishFrame()
+{
+    GraphicsStats frame = sStats;
+    sStats = {};
+    frame.textures = (unsigned)sGPUTextures.size();
+    frame.gpuBytes = sGPUBytes;
+    frame.sourceBytes = sSourceBytes;
+    return frame;
+}
+
 void SIM::G3::InspectTextures(std::vector<TextureInfo> &entries)
 {
     entries.clear();
@@ -77,6 +89,7 @@ static void G3SIM_TrimTextures(G3Texture *keep) {
         sSourceBytes -= entry->source.size() + entry->palette.size();
         glDeleteTextures(1, &entry->id);
         delete entry;
+        sStats.evictions++;
         sGPUTextures.erase(oldest);
     }
     SIM_ProfileSet(SIM_PROFILE_GPU_CACHE_BYTES, sGPUBytes);
@@ -695,6 +708,13 @@ static void G3SIM_ApplyDepthViewport()
         viewport[0], viewport[1], viewport[2], viewport[3]);
 }
 
+static void DrawTriangles(GLint first, GLsizei count)
+{
+    sStats.draws++;
+    sStats.triangles += count / 3;
+    glDrawArrays(GL_TRIANGLES, first, count);
+}
+
 void G3SIM_DrawArray()
 {
 	if( s_G3DrawCurVertIdx != 0 )
@@ -703,7 +723,7 @@ void G3SIM_DrawArray()
 		G3SIM_ApplyDepthViewport();
 		glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "useWBuffer"), s_SIM_useWBuffer);
         GLint first = UploadDrawVertices(s_G3DrawVerts, s_G3DrawCurVertIdx);
-        glDrawArrays(GL_TRIANGLES, first, s_G3DrawCurVertIdx);
+        DrawTriangles(first, s_G3DrawCurVertIdx);
 	}
 	return;
 }
@@ -936,6 +956,7 @@ static G3Texture *G3SIM_AcquireTexture() {
             texture = findTexture(key);
         }
         if (texture) {
+            sStats.hits++;
             SIM_ProfileAdd(SIM_PROFILE_TEXTURE_HITS, 1);
         } else {
             texture = new G3Texture;
@@ -979,6 +1000,8 @@ static G3Texture *G3SIM_AcquireTexture() {
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texture->width, texture->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, decoded.data());
             sGPUBytes += pixels * 4;
             sUploadedBytes += pixels * 4;
+            sStats.uploads++;
+            sStats.uploadedBytes += pixels * 4;
             sSourceBytes += sourceSize + paletteSize;
             sGPUTextures.emplace(key, texture);
             SIM_ProfileAdd(SIM_PROFILE_UPLOADS, 1);
@@ -1195,7 +1218,7 @@ void G3SIM_DrawItems()
                     timer.frame = sWaterFrame;
                     glQueryCounter(timer.start, GL_TIMESTAMP);
                 }
-                glDrawArrays(GL_TRIANGLES, first, item->vertsCount);
+                DrawTriangles(first, item->vertsCount);
                 if (timed) {
                     glQueryCounter(timer.end, GL_TIMESTAMP);
                     sWaterPending.push_back(timer);

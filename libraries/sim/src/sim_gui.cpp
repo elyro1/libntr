@@ -5,6 +5,7 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
 #include "gui_internal.hpp"
+#include "texture_cache.hpp"
 #include "ImGuiFileDialog.h"
 
 #include <algorithm>
@@ -164,6 +165,35 @@ static void UpdateScale() {
     style.FontScaleDpi = scale;
 }
 
+static G3::GraphicsStats sStats;
+
+static void GraphicsCounters() {
+    ImGui::Text("%u draws   %u triangles", sStats.draws, sStats.triangles);
+    ImGui::Text("%u hits   %u uploads (%.1f KiB)   %u evicted",
+                sStats.hits, sStats.uploads, sStats.uploadedBytes / 1024.0, sStats.evictions);
+    ImGui::Text("%u textures   %.2f MiB GPU   %.2f MiB source",
+                sStats.textures, sStats.gpuBytes / 1048576.0, sStats.sourceBytes / 1048576.0);
+}
+
+static void GraphicsOverlay() {
+    const float width = ImGui::GetMainViewport()->WorkSize.x;
+    ImGui::PushFont(nullptr, std::min(sBaseStyle.FontSizeBase, std::max(8.0f, (width - 44) / (32 * sScale))));
+    ImGui::SetNextWindowPos({10, 10});
+    ImGui::SetNextWindowBgAlpha(.84f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12, 9});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {6, 3});
+    ImGui::Begin("Graphics statistics", nullptr, ImGuiWindowFlags_NoDecoration |
+        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing);
+    const double ms = SIM_GetFullFrameTime() / 1000000.0;
+    ImGui::TextColored({.55f, .84f, 1, 1}, "%.0f FPS   %.2f ms   CPU render %.2f ms",
+                       ms > 0 ? 1000.0 / ms : 0, ms, SIM_GetRenderFrameTime() / 1000000.0);
+    GraphicsCounters();
+    ImGui::End();
+    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
+}
+
 static void DeveloperContents() {
     ImGui::SeparatorText("Performance");
     const double frame = SIM_GetFullFrameTime() / 1000000.0;
@@ -177,6 +207,17 @@ static void DeveloperContents() {
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
     if (ImGui::Button("View 3D texture cache")) sShowTextures = true;
 #endif
+    auto *config = SIM_GetConfigPtr();
+    bool stats = config->graphicsStats;
+    if (ImGui::Checkbox("Graphics statistics overlay", &stats)) {
+        config->graphicsStats = stats;
+        SIM_Config_SaveConfigFile(config);
+    }
+    if (stats) {
+        ImGui::PushTextWrapPos();
+        GraphicsCounters();
+        ImGui::PopTextWrapPos();
+    }
     DeveloperLayoutContents();
     DiagnosticsContents();
     ProjectPage(Page::Developer);
@@ -395,6 +436,9 @@ bool ProcessEvent(SDL_Event *event) {
 }
 
 void Render() {
+    const auto frame = G3::FinishFrame();
+    if (!IsGameLogicPaused()) sStats = frame;
+    if (!sEnabled && SIM_GetConfigPtr()->graphicsStats) GraphicsOverlay();
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
     // DrawEngine and VBlank can evict textures between Main and Render.
     if (sShowTextures && !TextureCacheViewer()) {

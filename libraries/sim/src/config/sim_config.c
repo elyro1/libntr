@@ -151,6 +151,9 @@ static int IniHandler(void* user, const char* section, const char* name,
         }
     }
 
+    if(MATCH("Diagnostics", "GraphicsStats")) {
+        SET_BOOL(config->graphicsStats);
+    }
     if(MATCH("Diagnostics", "WriteLogFile")) {
         SET_BOOL(config->writeLogFile);
     }
@@ -165,6 +168,31 @@ static int IniHandler(void* user, const char* section, const char* name,
     }
 
     // PAD
+    if(MATCH("PAD", "TouchCursor")) {
+        SET_BOOL(config->padSettings.touchCursor);
+    }
+    if(MATCH("PAD", "TouchJoyKey")) {
+        SET_INT(config->padSettings.touchJoyKey);
+    }
+    if(MATCH("PAD", "TouchRightAxis") || MATCH("PAD", "TouchDownAxis")) {
+        int axis;
+        if (ParseInt(value, &axis)) {
+            int mask = axis & ~255;
+            if (axis != -1 && mask != SIM_CONFIG_JOY_AXIS_PLUS_MASK && mask != SIM_CONFIG_JOY_AXIS_MINUS_MASK) {
+                SIM_ConfigCheck_BadValue(&sCheck, section, name, value, line, "a signed axis binding or -1");
+            } else if (MATCH("PAD", "TouchRightAxis")) {
+                config->padSettings.touchRightAxis = axis;
+            } else {
+                config->padSettings.touchDownAxis = axis;
+            }
+        }
+    }
+    if(MATCH("PAD", "TouchSpeed")) {
+        int speed;
+        if (ParseInt(value, &speed)) {
+            config->padSettings.touchSpeed = speed < 40 ? 40 : (speed > 600 ? 600 : speed);
+        }
+    }
     if(MATCH("PAD", "JoyAxisDeadzone")) {
         char *end;
         errno = 0;
@@ -521,6 +549,12 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
     aConfig->menuScalePercent = 0;
     aConfig->pauseWhileMenuOpen = FALSE;
     aConfig->layeredFS = FALSE;
+    aConfig->graphicsStats = FALSE;
+    aConfig->padSettings.touchCursor = FALSE;
+    aConfig->padSettings.touchJoyKey = SIM_CONFIG_JOY_INVALID_KEY;
+    aConfig->padSettings.touchRightAxis = SIM_CONFIG_JOY_INVALID_KEY;
+    aConfig->padSettings.touchDownAxis = SIM_CONFIG_JOY_INVALID_KEY;
+    aConfig->padSettings.touchSpeed = 220;
     aConfig->writeLogFile = TRUE;
     aConfig->crashHandler = TRUE;
     aConfig->stallWatchdogSeconds = 5;
@@ -623,12 +657,18 @@ static void WriteConfig(SIM_ConfigText *configFile, const SIM_config_type *aConf
     SIM_ConfigText_Printf(configFile, "\n");
 
     SIM_ConfigText_Printf(configFile, "[Diagnostics]\n");
+    SIM_ConfigText_Printf(configFile, "GraphicsStats=%s\n", BoolToString(aConfig->graphicsStats));
     SIM_ConfigText_Printf(configFile, "WriteLogFile=%s\n", BoolToString(aConfig->writeLogFile));
     SIM_ConfigText_Printf(configFile, "CrashHandler=%s\n", BoolToString(aConfig->crashHandler));
     SIM_ConfigText_Printf(configFile, "StallWatchdogSeconds=%d\n", aConfig->stallWatchdogSeconds);
     SIM_ConfigText_Printf(configFile, "\n");
 
     SIM_ConfigText_Printf(configFile, "[PAD]\n");
+    SIM_ConfigText_Printf(configFile, "TouchCursor=%s\n", BoolToString(aConfig->padSettings.touchCursor));
+    SIM_ConfigText_Printf(configFile, "TouchJoyKey=%d\n", aConfig->padSettings.touchJoyKey);
+    SIM_ConfigText_Printf(configFile, "TouchRightAxis=%d\n", aConfig->padSettings.touchRightAxis);
+    SIM_ConfigText_Printf(configFile, "TouchDownAxis=%d\n", aConfig->padSettings.touchDownAxis);
+    SIM_ConfigText_Printf(configFile, "TouchSpeed=%d\n", aConfig->padSettings.touchSpeed);
     SIM_ConfigText_Printf(configFile, "JoyAxisDeadzone=%d\n", aConfig->padSettings.joyAxisDeadzone);
     SIM_ConfigText_Printf(configFile, "AKey=%d\n", aConfig->padSettings.aKey);
     SIM_ConfigText_Printf(configFile, "BKey=%d\n", aConfig->padSettings.bKey);

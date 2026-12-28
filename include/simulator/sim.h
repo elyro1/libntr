@@ -326,6 +326,8 @@ u64 SIM_GetFullFrameTime();
 const char * SIM_GetLibntrGitHash();
 const char * SIM_GetProjectGitHash();
 SDL_Window * SIM_GetSDLWindow();
+// Read a virtual pointer on the centered 256x192 canvas in single-screen overlays.
+BOOL SIM_ReadTouchCursor(int *x, int *y, BOOL *down);
 // Stands in for the console reset, which OS_ResetSystem cannot do on PC: exits normally, then
 // starts the program again with this OS_GetResetParameter value. Returns while that is pending.
 void SIM_RequestRestart(u32 resetParameter);

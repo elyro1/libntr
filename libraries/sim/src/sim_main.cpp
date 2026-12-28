@@ -46,7 +46,7 @@ extern "C" int NitroSpMain(void *arg);
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
 #include <simulator/sim_layered_fs.h>
 #endif
-#include <simulator/sim_direction_input.hpp>
+#include <simulator/sim_touch_cursor.hpp>
 #include <simulator/sim_net.h>
 #include <simulator/sim_shaders.hpp>
 #include <simulator/simvariables.h>
@@ -781,6 +781,39 @@ OSIrqFunction OS_IRQTable[OS_IRQ_TABLE_MAX] = {
 u8 s_mosaicTable[16][256];
 
 static u8 isMouseDown = 0;
+static SIM::Input::TouchCursor sTouchCursor;
+static SDL_GameController *sTouchController;
+static bool sCursorRequested;
+
+BOOL SIM_ReadTouchCursor(int *x, int *y, BOOL *down) {
+  if (s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY ||
+      !sTouchCursor.active || SIM::GUI::IsEnabled()) return FALSE;
+  sCursorRequested = true;
+  *x = (int)sTouchCursor.x;
+  *y = (int)sTouchCursor.y;
+  *down = sTouchCursor.down;
+  return TRUE;
+}
+
+static void DrawTouchCursor(int w, int h) {
+  const bool single = s_SIM_config.screenLayout == SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY;
+  const bool visible = !single || sCursorRequested;
+  sCursorRequested = false;
+  if (!visible || !sTouchCursor.active || SIM::GUI::IsEnabled()) return;
+
+  const int width = single ? SDL_min(w, h * 4 / 3) : (int)(s_TouchPanelCoords[2] - s_TouchPanelCoords[0]);
+  const int height = single ? SDL_min(h, w * 3 / 4) : (int)(s_TouchPanelCoords[3] - s_TouchPanelCoords[1]);
+  const int left = single ? (w - width) / 2 : (int)s_TouchPanelCoords[0];
+  const int top = single ? (h - height) / 2 : (int)s_TouchPanelCoords[1];
+  const ImVec2 center(left + ((int)sTouchCursor.x + .5f) * width / 256,
+                      top + ((int)sTouchCursor.y + .5f) * height / 192);
+  const float radius = SDL_clamp(height / 66.0f, 6.0f, 18.0f);
+  const ImU32 color = sTouchCursor.down ? IM_COL32(255, 180, 62, 255) : IM_COL32(113, 231, 255, 255);
+  auto *draw = ImGui::GetForegroundDrawList();
+  draw->AddCircle(center, radius, IM_COL32(12, 19, 30, 240), 0, 4);
+  draw->AddCircle(center, radius, color, 0, 2);
+  draw->AddCircleFilled(center, sTouchCursor.down ? radius * .55f : 2.0f, color);
+}
 
 // Local Procedure Declarations
 static u64 map(u64 x, u64 in_min, u64 in_max, u64 out_min, u64 out_max);
@@ -1851,6 +1884,7 @@ static void ReleaseGameplayInput() {
   s_tpData.touch = 0;
   s_tpData.validity = 0;
   s_WaitForJoystickNeutral = true;
+  sTouchCursor.Cancel();
 }
 
 static void HandleJoystickKeyDown(int aKey) {
@@ -2230,8 +2264,14 @@ void *SIM_Render(void *arg) {
       }
     }
 
+    if (sTouchController && (!s_SIM_config.padSettings.touchCursor ||
+                             !SDL_GameControllerGetAttached(sTouchController))) {
+      SDL_GameControllerClose(sTouchController);
+      sTouchController = nullptr;
+    }
     // A detached joystick must be closed before opening a replacement.
     if (s_SIM_SDLJoystick && !SDL_JoystickGetAttached(s_SIM_SDLJoystick)) {
+      sTouchCursor.Cancel();
       SDL_JoystickClose(s_SIM_SDLJoystick);
       s_SIM_SDLJoystick = NULL;
     }
@@ -2241,6 +2281,9 @@ void *SIM_Render(void *arg) {
     }
 
     if (RestartPending()) exit(0);
+    if (s_SIM_config.padSettings.touchCursor && !sTouchController && s_SIM_SDLJoystick &&
+        SDL_IsGameController(0) && SDL_JoystickGetDeviceInstanceID(0) == SDL_JoystickInstanceID(s_SIM_SDLJoystick))
+      sTouchController = SDL_GameControllerOpen(0);
     SIM_Autopilot_Frame();
     while (SDL_PollEvent(&Event)) {
       if (!s_DirectionalInputFocused && Event.type >= SDL_JOYAXISMOTION && Event.type <= SDL_JOYBUTTONUP) continue;
@@ -2416,6 +2459,8 @@ void *SIM_Render(void *arg) {
                               SIM_CONFIG_JOY_AXIS_MINUS_MASK);
         }
       }
+      if (Event.type == SDL_MOUSEBUTTONDOWN || (Event.type == SDL_MOUSEMOTION && !sTouchCursor.down))
+        sTouchCursor.Cancel();
       if (Event.type == SDL_MOUSEBUTTONDOWN && s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY) {
         isMouseDown = 1;
         s_tpData.validity = 0;
@@ -2441,9 +2486,18 @@ void *SIM_Render(void *arg) {
 
     SDL_GetMouseState(&x, &y);
 
-    // Convert touch coordinate to DS screen coordinates
-    if (s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY && (u32)x >= s_TouchPanelCoords[0] && (u32)x <= s_TouchPanelCoords[2] &&
+    sTouchCursor.Update(s_SIM_SDLJoystick, sTouchController, s_SIM_config.padSettings,
+                        sFullFrameTime / 1000000000.0f, !s_DirectionalInputFocused ||
+                        SIM::GUI::IsEnabled() || SIM::GUI::IsGameLogicPaused() || isMouseDown);
+    // Single-screen games opt in per overlay through SIM_ReadTouchCursor.
+    if (s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY && sTouchCursor.active) {
+      s_tpData.x = (u16)sTouchCursor.x;
+      s_tpData.y = (u16)sTouchCursor.y;
+      s_tpData.validity = 0;
+      s_tpData.touch = sTouchCursor.down;
+    } else if (s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY && (u32)x >= s_TouchPanelCoords[0] && (u32)x <= s_TouchPanelCoords[2] &&
         (u32)y >= s_TouchPanelCoords[1] && (u32)y <= s_TouchPanelCoords[3]) {
+      if (!isMouseDown) s_tpData.touch = 0;
       s_tpData.x = (u16)map(x, s_TouchPanelCoords[0], s_TouchPanelCoords[2], 0,
                             SIM_NDS_SCREEN_WIDTH);
       s_tpData.y = (u16)map(y, s_TouchPanelCoords[1], s_TouchPanelCoords[3], 0,
@@ -2497,6 +2551,7 @@ void *SIM_Render(void *arg) {
     s_reg_GX_VCOUNT = SIM_NDS_SCREEN_HEIGHT;
     s_reg_GX_DISPSTAT = (s_reg_GX_DISPSTAT & ~statusMask) | (savedDisplayStatus & statusMask);
 
+    DrawTouchCursor(windowWidth, windowHeight);
     SIM::GUI::Render();
 
     // Calculate frametime

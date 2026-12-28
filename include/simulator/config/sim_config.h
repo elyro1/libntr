@@ -53,6 +53,9 @@ typedef struct {
     int rJoyKey;
     int startJoyKey;
     int selectJoyKey;
+    BOOL touchCursor;
+    int touchJoyKey, touchRightAxis, touchDownAxis; /* -1 uses the SDL controller mapping */
+    int touchSpeed; /* DS pixels per second */
 } SIM_config_pad_settings_type;
 
 enum {
@@ -88,6 +91,7 @@ typedef struct {
     NVRAMConfig osNvramConfig; /* OS NVRAM config */
     SIM_config_net_settings_type netSettings; /* Net Settings */
     BOOL layeredFS;
+    BOOL graphicsStats;
 } SIM_config_type;
 
 #ifdef __cplusplus

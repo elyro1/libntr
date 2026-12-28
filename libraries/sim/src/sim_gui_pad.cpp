@@ -37,6 +37,10 @@ bool AppPadProcessEvent(SDL_Event *event, bool active) {
         return true;
     }
     if (!sPendingJoystickBinding) return false;
+    auto &pad = sConfig->padSettings;
+    const bool axisOnly = sPendingJoystickBinding == &pad.touchRightAxis ||
+                          sPendingJoystickBinding == &pad.touchDownAxis;
+    if (axisOnly && event->type != SDL_JOYAXISMOTION) return false;
     int binding = SIM_CONFIG_JOY_INVALID_KEY;
     if (event->type == SDL_JOYBUTTONDOWN) {
         binding = event->jbutton.button;
@@ -81,10 +85,12 @@ static void KeyboardRow(const char *label, int &key) {
     ImGui::PopID();
 }
 
-static void ControllerRow(const char *label, int &key, bool clear = false) {
+static void ControllerRow(const char *label, int &key, bool clear = false, const char *automatic = nullptr) {
     SettingsRow(label);
     ImGui::PushID(&key);
-    const std::string name = sPendingJoystickBinding == &key ? "Press a button..." : JoystickName(key);
+    const bool axis = &key == &sConfig->padSettings.touchRightAxis || &key == &sConfig->padSettings.touchDownAxis;
+    const std::string name = sPendingJoystickBinding == &key ? (axis ? "Move stick..." : "Press a button...") :
+        (automatic && key == SIM_CONFIG_JOY_INVALID_KEY ? automatic : JoystickName(key));
     const float clearWidth = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2;
     const float width = clear ? std::max(ImGui::GetFontSize() * 3,
         ImGui::GetContentRegionAvail().x - clearWidth - ImGui::GetStyle().ItemSpacing.x) : -1;
@@ -137,6 +143,26 @@ void AppPadContents() {
     if (ImGui::BeginTabItem("Controller")) {
         if (activeDevice != 1) AppPadProcessEvent(nullptr, false);
         activeDevice = 1;
+        auto &pad = sConfig->padSettings;
+        bool cursor = pad.touchCursor;
+        if (ImGui::Checkbox("Use controller for touch", &cursor)) {
+            AppPadProcessEvent(nullptr, false);
+            pad.touchCursor = cursor;
+            SIM_Config_SaveConfigFile(sConfig);
+        }
+        if (cursor) {
+            ImGui::TextWrapped("Move the right stick and press it to touch. Hold to drag. To rebind, choose unused inputs. Clear restores the automatic mapping.");
+            if (BeginSettings("TouchBindings")) {
+                ControllerRow("Touch / drag", pad.touchJoyKey, true, "Stick click");
+                ControllerRow("Move stick right", pad.touchRightAxis, true, "Right X");
+                ControllerRow("Move stick down", pad.touchDownAxis, true, "Right Y");
+                SettingsRow("Cursor speed", "DS pixels per second at full tilt.");
+                if (ImGui::SliderInt("##TouchSpeed", &pad.touchSpeed, 40, 600, "%d", ImGuiSliderFlags_AlwaysClamp))
+                    SIM_Config_SaveConfigFile(sConfig);
+                ImGui::EndTable();
+            }
+        }
+        ImGui::SeparatorText("Buttons");
         if (BeginSettings("ControllerBindings")) {
             ControllerRow("A - Confirm / interact", sConfig->padSettings.aJoyKey);
             ControllerRow("B - Cancel / run", sConfig->padSettings.bJoyKey);

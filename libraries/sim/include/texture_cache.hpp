@@ -5,6 +5,14 @@
 #include <vector>
 
 namespace SIM::G3 {
+struct GraphicsStats {
+    unsigned draws, triangles, hits, uploads, evictions, textures;
+    u64 uploadedBytes, gpuBytes, sourceBytes;
+};
+
+// Consume the render thread's counters once per presentation.
+GraphicsStats FinishFrame();
+
 struct TextureInfo {
     u64 serial, lastUse, key;
     unsigned id, width, height, format, sourceBytes, paletteBytes;
