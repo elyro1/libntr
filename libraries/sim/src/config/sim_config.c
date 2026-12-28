@@ -91,6 +91,9 @@ static int IniHandler(void* user, const char* section, const char* name,
     if(MATCH("Interface", "PauseWhileOpen")) {
         SET_BOOL(config->pauseWhileMenuOpen);
     }
+    if(MATCH("Mods", "Enabled")) {
+        SET_BOOL(config->layeredFS);
+    }
 
     // General section
     if(MATCH("General", "InternalResolutionScale")) {
@@ -517,6 +520,7 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
     aConfig->fastForwardMultiplier = 5.0f;
     aConfig->menuScalePercent = 0;
     aConfig->pauseWhileMenuOpen = FALSE;
+    aConfig->layeredFS = FALSE;
     aConfig->writeLogFile = TRUE;
     aConfig->crashHandler = TRUE;
     aConfig->stallWatchdogSeconds = 5;
@@ -699,6 +703,8 @@ static void WriteConfig(SIM_ConfigText *configFile, const SIM_config_type *aConf
     SIM_ConfigText_Printf(configFile, "Mode=%d\n", aConfig->netSettings.mode);
     SIM_ConfigText_Printf(configFile, "ServerIp=%s\n", aConfig->netSettings.serverIp);
     SIM_ConfigText_Printf(configFile, "\n");
+    SIM_ConfigText_Printf(configFile, "[Mods]\n");
+    SIM_ConfigText_Printf(configFile, "Enabled=%s\n", BoolToString(aConfig->layeredFS));
 }
 
 // Save a SIM_config_type to the configuration file

@@ -26,7 +26,11 @@ static std::function<void(std::string)> sFileDialogCallback;
 
 static const char *const sPageNames[] = {
     "General", "Graphics", "Speed & text", "Controls", "Gameplay",
-    "Cheats & tools", "Multiplayer", "Developer"
+    "Cheats & tools", "Multiplayer",
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    "Mods",
+#endif
+    "Developer"
 };
 
 void __attribute__((weak)) ProjectPage(Page page) {
@@ -187,6 +191,9 @@ static void DrawPage() {
         break;
     case Page::Controls: AppPadContents(); break;
     case Page::Multiplayer: AppNetContents(); break;
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    case Page::Mods: ModsContents(); break;
+#endif
     case Page::Developer: DeveloperContents(); break;
     default: ProjectPage(sPage); break;
     }

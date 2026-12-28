@@ -3,8 +3,80 @@
 #include "simulator/sim_gui.hpp"
 #include "simulator/imgui/imgui.hpp"
 #include "gui_internal.hpp"
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+#include "simulator/sim_layered_fs.h"
+#endif
 
 namespace SIM::GUI {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+void ModsContents() {
+    static auto mods = LayeredFS::Discover();
+    static bool saveFailed;
+    static bool createFailed;
+    auto *config = SIM_GetConfigPtr();
+    bool enabled = config->layeredFS;
+    if (ImGui::Checkbox("Enable mods (LayeredFS)", &enabled)) {
+        config->layeredFS = enabled;
+        SIM_Config_SaveConfigFile(config);
+    }
+    const size_t count = LayeredFS::FileCount();
+    ImGui::TextWrapped("Restart the game to apply changes. Found %zu replacement file%s at launch.",
+                       count, count == 1 ? "" : "s");
+    ImGui::SeparatorText("Load order");
+    ImGui::TextWrapped("Put each mod in its own folder under mods/ beside the game. "
+                       "If two mods replace the same file, the higher one wins.");
+    if (ImGui::Button("Refresh folders")) {
+        mods = LayeredFS::Discover();
+        saveFailed = false;
+        createFailed = false;
+    }
+    if (mods.empty()) {
+        if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 22) ImGui::SameLine();
+        if (ImGui::Button("Create mods folder")) {
+            std::error_code error;
+            std::filesystem::create_directory("mods", error);
+            createFailed = bool(error);
+            mods = LayeredFS::Discover();
+        }
+        if (createFailed) ImGui::TextWrapped("Could not create mods/. Check that the game folder is writable.");
+        ImGui::TextWrapped("No mods found. Keep the original file path inside each mod folder, "
+                           "for example mods/My Mod/graphic/pl_font.narc.");
+        return;
+    }
+    bool changed = false;
+    size_t swapAt = mods.size();
+    if (ImGui::BeginTable("Mods", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Use", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() * 1.5f);
+        ImGui::TableSetupColumn("Folder", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Priority", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < mods.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TableNextColumn();
+            changed |= ImGui::Checkbox("##enabled", &mods[i].enabled);
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", mods[i].name.c_str());
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(i == 0);
+            if (ImGui::ArrowButton("Up", ImGuiDir_Up)) swapAt = i - 1;
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(i + 1 == mods.size());
+            if (ImGui::ArrowButton("Down", ImGuiDir_Down)) swapAt = i;
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (swapAt + 1 < mods.size()) {
+        std::swap(mods[swapAt], mods[swapAt + 1]);
+        changed = true;
+    }
+    if (changed) saveFailed = !LayeredFS::Save(mods);
+    if (saveFailed) ImGui::TextWrapped("Could not save mods.csv. Check that the game folder is writable.");
+}
+#endif
+
 void GeneralContents() {
     auto *config = SIM_GetConfigPtr();
     bool changed = false;

@@ -8,7 +8,13 @@
 
 namespace SIM::GUI {
 
-enum class Page { General, Graphics, SpeedText, Controls, Gameplay, Tools, Multiplayer, Developer, Count };
+enum class Page {
+    General, Graphics, SpeedText, Controls, Gameplay, Tools, Multiplayer,
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    Mods,
+#endif
+    Developer, Count
+};
 
 void Init(SDL_Window * window, SDL_GLContext context);
 void Main();

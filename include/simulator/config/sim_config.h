@@ -87,6 +87,7 @@ typedef struct {
     SIM_config_pad_settings_type padSettings; /* Input pad settings */
     NVRAMConfig osNvramConfig; /* OS NVRAM config */
     SIM_config_net_settings_type netSettings; /* Net Settings */
+    BOOL layeredFS;
 } SIM_config_type;
 
 #ifdef __cplusplus

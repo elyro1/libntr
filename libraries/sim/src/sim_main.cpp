@@ -43,6 +43,9 @@ extern "C" int NitroSpMain(void *arg);
 #include <simulator/sim_frame_pacer.h>
 #include <simulator/sim_frame_profile.h>
 #include <simulator/sim_gui.hpp>
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+#include <simulator/sim_layered_fs.h>
+#endif
 #include <simulator/sim_direction_input.hpp>
 #include <simulator/sim_net.h>
 #include <simulator/sim_shaders.hpp>
@@ -2724,6 +2727,9 @@ int main(int argc, char *argv[]) {
 
   if (s_SIM_config.writeLogFile) SIM_Log_Open();
   SIM_Crash_Install(s_SIM_config.crashHandler, s_SIM_config.stallWatchdogSeconds);
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+  SIM::LayeredFS::Init(s_SIM_config.layeredFS);
+#endif
 
   // Initialize Nitro registers
   s_reg_PAD_KEYINPUT = 0x3ff;

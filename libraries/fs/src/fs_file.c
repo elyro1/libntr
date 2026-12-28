@@ -20,6 +20,7 @@
 #include <string.h>
 #include <SDL2/SDL.h>
 #include <simulator/sim_RomExtractor.h>
+#include <simulator/sim_layered_fs.h>
 #endif
 
 #if SDK_VERSION_MAJOR == 5
@@ -515,8 +516,13 @@ BOOL FS_OpenFile (FSFile *p_file, const char *path)
 	{
 		path = path + 1;
 	}
-	p_file->pcFilePtr = NULL;
-	p_file->pcFilePtr = fopen(path, "rb");
+	#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+	p_file->pcFilePtr = SIM_LayeredFS_Open(path);
+	if (p_file->pcFilePtr == NULL)
+	#endif
+	{
+		p_file->pcFilePtr = fopen(path, "rb");
+	}
 	if(p_file->pcFilePtr == NULL) {
 		// Try opening with lowercase path
 		char * lowercasePath = malloc(sizeof(char) * strlen(path) + 1);
