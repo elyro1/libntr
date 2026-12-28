@@ -83,6 +83,8 @@ int main() {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels[i]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
     }
     auto location = [program](const char *name) { return glGetUniformLocation(program, name); };
     // The compositor reads window masks and blending registers per scanline.
@@ -227,12 +229,40 @@ int main() {
         }
     }
     std::puts("PASS: BG3 wipe at 4:3, 16:9 and 21:9; native OBJ, wide world, transparent openings, full coverage, reset");
+    // At 448 pixels the left margin needs negative native X, the right needs X >= 256.
+    glUniform1i(location("fieldTransitionMask"), -1);
+    glUniform1i(location("dispcnt"), 1 << 13);
+    glUniform4f(location("fieldMoveWindow"), 0, 0, 255, 192);
+    struct TiledEffect { const char *name; int layer, width; };
+    const TiledEffect effects[] = {
+        {"wideTrainerBanner", 3, 512}, {"fieldMoveCutIn", 3, 256}, {"fieldOverlayTiled", 2, 256}
+    };
+    for (const auto &effect : effects) {
+        const int width = effect.width;
+        std::vector<unsigned char> pattern(width * 4, 255);
+        for (int x = 0; x < width; x++) pattern[x * 4] = x / 2;
+        upload(2, width, pattern);
+        GLint layers[] = {3, 3, 3, 3};
+        layers[effect.layer] = 2;
+        glUniform1iv(location("bgTexture"), 4, layers);
+        glUniform1i(location(effect.name), 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        for (int x : {0, 447}) {
+            unsigned char pixel[4];
+            glReadPixels(x, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            if (pixel[0] != (x - 96 + width) % width / 2) {
+                std::fprintf(stderr, "FAIL: %s at x=%d, red=%d\n", effect.name, x, pixel[0]);
+                return 8;
+            }
+        }
+        glUniform1i(location(effect.name), 0);
+    }
+    std::puts("PASS: widescreen trainer banner, field move and tiled weather with clamped textures");
     // Both screen positions must use the whole single-screen 3D texture.
     // Leave the previous OBJ bound to catch stale pixels from skipped uploads.
     glViewport(0, 0, 8, 8);
     glUniform1f(location("presentationWidth"), 256);
     glUniform1f(location("fieldWidth"), 256);
-    glUniform1i(location("fieldTransitionMask"), -1);
     glUniform1i(location("objPriorities"), 0);
     backgrounds[3] = 3;
     glUniform1iv(location("bgTexture"), 4, backgrounds);

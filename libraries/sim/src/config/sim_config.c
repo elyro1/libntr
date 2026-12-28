@@ -285,6 +285,9 @@ static int IniHandler(void* user, const char* section, const char* name,
     if(MATCH("PAD", "FullScreenKey")) {
         SET_INT(config->padSettings.fullScreenKey);
     }
+    if(MATCH("PAD", "SwapScreensKey")) {
+        SET_INT(config->padSettings.swapScreensKey);
+    }
     if(MATCH("PAD", "GUIKey")) {
         SET_INT(config->padSettings.guiKey);
     }
@@ -621,6 +624,7 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
     aConfig->padSettings.guiKey = SDLK_TAB;
     aConfig->padSettings.fastForwardKey = SDLK_LSHIFT;
     aConfig->padSettings.fullScreenKey = SDLK_F11;
+    aConfig->padSettings.swapScreensKey = SDLK_PLUS;
     aConfig->padSettings.aJoyKey = 0;
     aConfig->padSettings.bJoyKey = 1;
     aConfig->padSettings.xJoyKey = 2;
@@ -727,6 +731,7 @@ static void WriteConfig(SIM_ConfigText *configFile, const SIM_config_type *aConf
     SIM_ConfigText_Printf(configFile, "GUIKey=%d\n", aConfig->padSettings.guiKey);
     SIM_ConfigText_Printf(configFile, "FastForwardKey=%d\n", aConfig->padSettings.fastForwardKey);
     SIM_ConfigText_Printf(configFile, "FullScreenKey=%d\n", aConfig->padSettings.fullScreenKey);
+    SIM_ConfigText_Printf(configFile, "SwapScreensKey=%d\n", aConfig->padSettings.swapScreensKey);
     SIM_ConfigText_Printf(configFile, "AJoyKey=%d\n", aConfig->padSettings.aJoyKey);
     SIM_ConfigText_Printf(configFile, "BJoyKey=%d\n", aConfig->padSettings.bJoyKey);
     SIM_ConfigText_Printf(configFile, "XJoyKey=%d\n", aConfig->padSettings.xJoyKey);

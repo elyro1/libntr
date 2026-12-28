@@ -26,7 +26,7 @@ bool AppPadProcessEvent(SDL_Event *event, bool active) {
     if (!event || !AppPadIsCapturing()) return false;
     if (event->type == SDL_KEYDOWN) {
         if (event->key.repeat) return true;
-        if (event->key.keysym.sym == SDLK_ESCAPE) {
+        if (event->key.keysym.sym == SDLK_ESCAPE || event->key.keysym.sym == SDLK_F1) {
             sPendingKeyboardBinding = nullptr;
             sPendingJoystickBinding = nullptr;
         } else if (sPendingKeyboardBinding) {
@@ -77,7 +77,8 @@ static std::string JoystickName(int key) {
 static void KeyboardRow(const char *label, int &key) {
     SettingsRow(label);
     ImGui::PushID(&key);
-    if (ImGui::Button(sPendingKeyboardBinding == &key ? "Press a key..." : SDL_GetKeyName(key),
+    const char *name = SDL_GetKeyName(key);
+    if (ImGui::Button(sPendingKeyboardBinding == &key ? "Press a key..." : (*name ? name : "None"),
                       ImVec2(-1, 0))) {
         sPendingJoystickBinding = nullptr;
         sPendingKeyboardBinding = &key;
@@ -133,9 +134,10 @@ void AppPadContents() {
             KeyboardRow("Right", sConfig->padSettings.rightKey);
             KeyboardRow("Start", sConfig->padSettings.startKey);
             KeyboardRow("Select", sConfig->padSettings.selectKey);
-            KeyboardRow("Settings menu", sConfig->padSettings.guiKey);
+            KeyboardRow("Settings menu (F1 reserved)", sConfig->padSettings.guiKey);
             KeyboardRow("Fast-forward (hold)", sConfig->padSettings.fastForwardKey);
             KeyboardRow("Fullscreen", sConfig->padSettings.fullScreenKey);
+            KeyboardRow("Swap screens (dual screen)", sConfig->padSettings.swapScreensKey);
             ImGui::EndTable();
         }
         ImGui::EndTabItem();

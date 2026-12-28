@@ -793,6 +793,14 @@ BOOL SIM_ReadTouchCursor(int *x, int *y, BOOL *down) {
   return TRUE;
 }
 
+static bool IsSwapScreensKey(const SDL_Keysym &key) {
+  const int binding = s_SIM_config.padSettings.swapScreensKey;
+  // SDL reports Shift + '=' on keyboards without a dedicated plus key.
+  if (binding == SDLK_PLUS && (key.sym == SDLK_KP_PLUS ||
+      (key.sym == SDLK_EQUALS && (key.mod & KMOD_SHIFT)))) return true;
+  return binding != SDLK_UNKNOWN && key.sym == binding;
+}
+
 static void DrawTouchCursor(int w, int h) {
   const bool single = s_SIM_config.screenLayout == SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY;
   const bool visible = !single || sCursorRequested;
@@ -971,6 +979,19 @@ static void SelectShaders() {
   g3shaderProgramID = g3;
 }
 
+// Screen layers end at the border. The compositor tiles specific effects explicitly.
+static void ConfigureScreenTexture(GLenum target, GLint minFilter = GL_NEAREST) {
+#ifdef SDK_BUILD_NX
+  constexpr GLint wrap = GL_CLAMP_TO_EDGE;
+#else
+  constexpr GLint wrap = GL_CLAMP_TO_BORDER;
+#endif
+  glTexParameteri(target, GL_TEXTURE_MIN_FILTER, minFilter);
+  glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap);
+  glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap);
+}
+
 void *SIM_RenderInit(void *arg) {
 
 #ifdef SDL_HINT_WINDOWS_DPI_AWARENESS
@@ -1072,10 +1093,7 @@ void *SIM_RenderInit(void *arg) {
     glActiveTexture(GL_TEXTURE0 + s_bgTexUnits[i]);
     glBindTexture(GL_TEXTURE_2D, s_bgTextureId[i]);
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    ConfigureScreenTexture(GL_TEXTURE_2D);
 
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SIM_NDS_SCREEN_WIDTH,
                  SIM_NDS_SCREEN_HEIGHT * 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -1083,20 +1101,14 @@ void *SIM_RenderInit(void *arg) {
 
   glGenTextures(1, &s_TrainerBannerTexture);
   glBindTexture(GL_TEXTURE_2D, s_TrainerBannerTexture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  ConfigureScreenTexture(GL_TEXTURE_2D);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, SIM_NDS_SCREEN_HEIGHT * 2,
                0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 
   glGenTextures(4, s_WideBgTexture);
   for (int i = 0; i < 4; i++) {
     glBindTexture(GL_TEXTURE_2D, s_WideBgTexture[i]);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    ConfigureScreenTexture(GL_TEXTURE_2D);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, SIM_NDS_SCREEN_HEIGHT * 2,
                  0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   }
@@ -1121,10 +1133,7 @@ void *SIM_RenderInit(void *arg) {
   glGenTextures(1, &s_FieldParticlesTexture);
   glActiveTexture(GL_TEXTURE0 + s_FieldParticlesTexUnit);
   glBindTexture(GL_TEXTURE_2D_ARRAY, s_FieldParticlesTexture);
-  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  ConfigureScreenTexture(GL_TEXTURE_2D_ARRAY);
   glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, SIM_FIELD_SPRITE_WIDTH,
               SIM_NDS_SCREEN_HEIGHT * 2, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 
@@ -1135,10 +1144,7 @@ void *SIM_RenderInit(void *arg) {
     glActiveTexture(GL_TEXTURE0 + s_objTexUnits[i]);
     glBindTexture(GL_TEXTURE_2D, s_objTextureId[i]);
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    ConfigureScreenTexture(GL_TEXTURE_2D);
 
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SIM_NDS_SCREEN_WIDTH,
                  SIM_NDS_SCREEN_HEIGHT * 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -1148,10 +1154,7 @@ void *SIM_RenderInit(void *arg) {
   glGenTextures(1, &_id);                                                      \
   glActiveTexture(GL_TEXTURE0);                                                \
   glBindTexture(GL_TEXTURE_2D, _id);                                           \
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);           \
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);           \
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);                \
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);                \
+  ConfigureScreenTexture(GL_TEXTURE_2D);                                       \
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, _width, _height, 0, GL_RGBA,        \
                GL_UNSIGNED_BYTE, NULL);
 
@@ -1170,15 +1173,7 @@ void *SIM_RenderInit(void *arg) {
                s_MaxViewWidth * s_SIM_config.internalResolutionScale,
                SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale,
                0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  // The rows beyond the screen used to sample the empty half of the texture.
-#ifdef SDK_BUILD_NX
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-#else
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-#endif
+  ConfigureScreenTexture(GL_TEXTURE_2D, GL_LINEAR);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                          g3RenderTextureId, 0);
   // Keep each pixel's fog state separate from the blended scene color.
@@ -1188,10 +1183,7 @@ void *SIM_RenderInit(void *arg) {
                s_MaxViewWidth * s_SIM_config.internalResolutionScale,
                SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale,
                0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  ConfigureScreenTexture(GL_TEXTURE_2D);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
                          g3FogTextureId, 0);
   // Emitted light, filtered because the bloom prefilter averages it.
@@ -2188,53 +2180,6 @@ void *SIM_Render(void *arg) {
     glViewport(viewX * drawableWidth / windowWidth, viewY * drawableHeight / windowHeight,
                viewWidth * drawableWidth / windowWidth, viewHeight * drawableHeight / windowHeight);
 
-    // Set up the bounding box of the touch panel
-    if (s_SIM_config.swapScreens) {
-      switch (s_SIM_config.screenLayout) {
-      default:
-      case SIM_CONFIG_SCREEN_LAYOUT_VERTICAL:
-        s_TouchPanelCoords[0] = viewX;
-        s_TouchPanelCoords[1] = viewY;
-        s_TouchPanelCoords[2] = viewX + viewWidth;
-        s_TouchPanelCoords[3] = viewY + (viewHeight / 2);
-        break;
-      case SIM_CONFIG_SCREEN_LAYOUT_HORIZONTAL:
-        s_TouchPanelCoords[0] = viewX;
-        s_TouchPanelCoords[1] = viewY;
-        s_TouchPanelCoords[2] = viewX + (viewWidth / 2);
-        s_TouchPanelCoords[3] = viewY + viewHeight;
-        break;
-      case SIM_CONFIG_SCREEN_LAYOUT_LARGE:
-        s_TouchPanelCoords[0] = viewX;
-        s_TouchPanelCoords[1] = viewY;
-        s_TouchPanelCoords[2] = viewX + ((viewWidth / 3) * 2);
-        s_TouchPanelCoords[3] = viewY + viewHeight;
-        break;
-      }
-    } else {
-      switch (s_SIM_config.screenLayout) {
-      default:
-      case SIM_CONFIG_SCREEN_LAYOUT_VERTICAL:
-        s_TouchPanelCoords[0] = viewX;
-        s_TouchPanelCoords[1] = viewY + (viewHeight / 2);
-        s_TouchPanelCoords[2] = viewX + viewWidth;
-        s_TouchPanelCoords[3] = viewY + viewHeight;
-        break;
-      case SIM_CONFIG_SCREEN_LAYOUT_HORIZONTAL:
-        s_TouchPanelCoords[0] = viewX + (viewWidth / 2);
-        s_TouchPanelCoords[1] = viewY;
-        s_TouchPanelCoords[2] = viewX + viewWidth;
-        s_TouchPanelCoords[3] = viewY + viewHeight;
-        break;
-      case SIM_CONFIG_SCREEN_LAYOUT_LARGE:
-        s_TouchPanelCoords[0] = viewX + ((viewWidth / 3) * 2);
-        s_TouchPanelCoords[1] = viewY + (viewHeight / 2);
-        s_TouchPanelCoords[2] = viewX + viewWidth;
-        s_TouchPanelCoords[3] = viewY + viewHeight;
-        break;
-      }
-    }
-
     if (sTouchController && (!s_SIM_config.padSettings.touchCursor ||
                              !SDL_GameControllerGetAttached(sTouchController))) {
       SDL_GameControllerClose(sTouchController);
@@ -2329,6 +2274,10 @@ void *SIM_Render(void *arg) {
         } else if (keyRead == s_SIM_config.padSettings.selectKey) {
           // Select button
           s_reg_PAD_KEYINPUT = s_reg_PAD_KEYINPUT & 0b1111111111111011;
+        } else if (!Event.key.repeat && s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY &&
+                   IsSwapScreensKey(Event.key.keysym)) {
+          s_SIM_config.swapScreens = !s_SIM_config.swapScreens;
+          SIM_Config_SaveConfigFile(&s_SIM_config);
         }
       }
       if (Event.type == SDL_KEYUP) {
@@ -2454,6 +2403,53 @@ void *SIM_Render(void *arg) {
     if (SIM::GUI::IsEnabled()) ReleaseGameplayInput();
     s_reg_PAD_KEYINPUT = SIM::Input::ApplyDirections(
         s_reg_PAD_KEYINPUT, s_KeyboardDirections, joystickDirections);
+
+    // A hotkey can move the touch panel during event processing.
+    if (s_SIM_config.swapScreens) {
+      switch (s_SIM_config.screenLayout) {
+      default:
+      case SIM_CONFIG_SCREEN_LAYOUT_VERTICAL:
+        s_TouchPanelCoords[0] = viewX;
+        s_TouchPanelCoords[1] = viewY;
+        s_TouchPanelCoords[2] = viewX + viewWidth;
+        s_TouchPanelCoords[3] = viewY + (viewHeight / 2);
+        break;
+      case SIM_CONFIG_SCREEN_LAYOUT_HORIZONTAL:
+        s_TouchPanelCoords[0] = viewX;
+        s_TouchPanelCoords[1] = viewY;
+        s_TouchPanelCoords[2] = viewX + (viewWidth / 2);
+        s_TouchPanelCoords[3] = viewY + viewHeight;
+        break;
+      case SIM_CONFIG_SCREEN_LAYOUT_LARGE:
+        s_TouchPanelCoords[0] = viewX;
+        s_TouchPanelCoords[1] = viewY;
+        s_TouchPanelCoords[2] = viewX + ((viewWidth / 3) * 2);
+        s_TouchPanelCoords[3] = viewY + viewHeight;
+        break;
+      }
+    } else {
+      switch (s_SIM_config.screenLayout) {
+      default:
+      case SIM_CONFIG_SCREEN_LAYOUT_VERTICAL:
+        s_TouchPanelCoords[0] = viewX;
+        s_TouchPanelCoords[1] = viewY + (viewHeight / 2);
+        s_TouchPanelCoords[2] = viewX + viewWidth;
+        s_TouchPanelCoords[3] = viewY + viewHeight;
+        break;
+      case SIM_CONFIG_SCREEN_LAYOUT_HORIZONTAL:
+        s_TouchPanelCoords[0] = viewX + (viewWidth / 2);
+        s_TouchPanelCoords[1] = viewY;
+        s_TouchPanelCoords[2] = viewX + viewWidth;
+        s_TouchPanelCoords[3] = viewY + viewHeight;
+        break;
+      case SIM_CONFIG_SCREEN_LAYOUT_LARGE:
+        s_TouchPanelCoords[0] = viewX + ((viewWidth / 3) * 2);
+        s_TouchPanelCoords[1] = viewY + (viewHeight / 2);
+        s_TouchPanelCoords[2] = viewX + viewWidth;
+        s_TouchPanelCoords[3] = viewY + viewHeight;
+        break;
+      }
+    }
 
     SDL_GetMouseState(&x, &y);
 

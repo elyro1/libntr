@@ -34,6 +34,7 @@ typedef struct {
     int guiKey;
     int fastForwardKey;
     int fullScreenKey;
+    int swapScreensKey;
 
     // Joystick keys
     int joyAxisDeadzone;

@@ -171,7 +171,7 @@ vec4 sampleBg(int layer) {
     if (wideTrainerBanner) {
         if (layer == 3) {
             if ((windowMask & (1 << layer)) == 0) return vec4(0.0);
-            return texture(bgTexture[layer], vec2(uiCoord.x * 0.5, uiCoord.y));
+            return texture(bgTexture[layer], vec2(fract(uiCoord.x * 0.5), uiCoord.y));
         }
         // Keep the widened field and its overlays behind the banner. When the
         // field is native-width, the sides have no world to composite.
@@ -180,7 +180,7 @@ vec4 sampleBg(int layer) {
     if (fieldMoveCutIn && layer == 3) {
         if (!insideFieldMoveWindow()) return vec4(0.0);
         // Continue the moving pattern at its original pixel scale.
-        return texture(bgTexture[layer], uiCoord);
+        return texture(bgTexture[layer], vec2(fract(uiCoord.x), uiCoord.y));
     }
     if ((windowMask & (1 << layer)) == 0) return vec4(0.0);
     if (layer == smoothBgLayer) return sampleSmoothBg();
@@ -210,7 +210,7 @@ vec4 sampleBg(int layer) {
             && (bldcnt & (1 << 2)) != 0 && (bldcnt & (1 << 8)) != 0));
     if (fieldOverlay) {
         if (fieldOverlayTiled) {
-            return texture(bgTexture[layer], uiCoord);
+            return texture(bgTexture[layer], vec2(fract(uiCoord.x), uiCoord.y));
         }
         vec2 overlayCoord = vec2(clamp(uiCoord.x, 0.5 / 256.0, 255.5 / 256.0), uiCoord.y);
         return texture(bgTexture[layer], overlayCoord);

@@ -295,7 +295,8 @@ void Main() {
     const bool compact = ImGui::GetContentRegionAvail().x < font * 40.0f;
     auto *config = SIM_GetConfigPtr();
     char resume[96];
-    SDL_snprintf(resume, sizeof(resume), "Resume game (%s)", SDL_GetKeyName(config->padSettings.guiKey));
+    const char *menuKey = SDL_GetKeyName(config->padSettings.guiKey);
+    SDL_snprintf(resume, sizeof(resume), "Resume game (%s)", *menuKey ? menuKey : "F1");
     const auto &style = ImGui::GetStyle();
     const float footerWidth = ImGui::GetContentRegionAvail().x;
     const float resumeWidth = ImGui::CalcTextSize(resume).x + style.FramePadding.x * 2;
@@ -396,7 +397,8 @@ bool ProcessEvent(SDL_Event *event) {
 #endif
     if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
         const int scan = event->key.keysym.scancode;
-        if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SIM_GetConfigPtr()->padSettings.guiKey) {
+        if (event->type == SDL_KEYDOWN && event->key.keysym.sym != SDLK_UNKNOWN &&
+            (event->key.keysym.sym == SDLK_F1 || event->key.keysym.sym == SIM_GetConfigPtr()->padSettings.guiKey)) {
             if (!event->key.repeat) Toggle();
             return true;
         }

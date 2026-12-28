@@ -4,17 +4,22 @@ import argparse
 import os
 import subprocess
 
-def get_git_revision_short_hash() -> str:
-    return subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD']).decode('ascii').strip()
+def get_git_revision_short_hash(directory) -> str:
+    # An unpacked subproject must not inherit the enclosing project's revision.
+    if not os.path.exists(os.path.join(directory, '.git')):
+        return "???"
+    try:
+        return subprocess.check_output(
+            ['git', 'rev-parse', '--short', 'HEAD'], cwd=directory,
+            stderr=subprocess.DEVNULL, encoding='ascii'
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "???"
 
 def generate_header(libntr_dir, project_dir):
-    currentDir = os.getcwd()
     guard_top = '\n'.join(['#ifndef GIT_INFO_H', '#define GIT_INFO_H', str()])
-    os.chdir(libntr_dir)
-    body = '#define SIM_LIBNTR_GIT_HASH "' + get_git_revision_short_hash() + '"\n'
-    os.chdir(project_dir)
-    body += '#define SIM_PROJECT_GIT_HASH "' + get_git_revision_short_hash() + '"\n'
-    os.chdir(currentDir)
+    body = '#define SIM_LIBNTR_GIT_HASH "' + get_git_revision_short_hash(libntr_dir) + '"\n'
+    body += '#define SIM_PROJECT_GIT_HASH "' + get_git_revision_short_hash(project_dir) + '"\n'
     guard_bottom = '\n'.join(['', '#endif // GIT_INFO_H', ''])
     return '\n'.join([guard_top, body, guard_bottom])
 
