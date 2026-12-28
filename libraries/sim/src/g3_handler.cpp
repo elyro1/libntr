@@ -759,9 +759,9 @@ void G3SIM_DiffAmb(u32 data)
     u8 ambientBlue = (data & 0b1111100000000000000000000000000) >> 26;
 
     if(setVtxColor) {
-        s_g3CurColor[0] = diffuseRed << 3;
-        s_g3CurColor[1] = diffuseGreen << 3;
-        s_g3CurColor[2] = diffuseBlue << 3;
+        s_g3CurColor[0] = diffuseRed * 255 / 31;
+        s_g3CurColor[1] = diffuseGreen * 255 / 31;
+        s_g3CurColor[2] = diffuseBlue * 255 / 31;
     }
     s_g3DiffuseColor[0] = diffuseRed << 3;
     s_g3DiffuseColor[1] = diffuseGreen << 3;

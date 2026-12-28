@@ -755,10 +755,10 @@ static void G3SIM_ApplyFog(const g3_fog_state_t &fog)
 		u32 fogGreen = (fog.color >> 5) & 0b11111;
 		u32 fogBlue = (fog.color >> 10) & 0b11111;
 		u32 fogAlpha = (fog.color >> 16) & 0b11111;
-		float fogRedF = (float)fogRed / 32.0f;
-		float fogGreenF = (float)fogGreen / 32.0f;
-		float fogBlueF = (float)fogBlue / 32.0f;
-		float fogAlphaF = (float)fogAlpha / 32.0f;
+		float fogRedF = (float)fogRed / 31.0f;
+		float fogGreenF = (float)fogGreen / 31.0f;
+		float fogBlueF = (float)fogBlue / 31.0f;
+		float fogAlphaF = (float)fogAlpha / 31.0f;
 		glProgramUniform4f(g3shaderProgramID, fogColorLoc, fogRedF, fogGreenF, fogBlueF, fogAlphaF);
 
 
@@ -846,17 +846,8 @@ static G3Texture *G3SIM_AcquireTexture() {
 	G3Texture *texture = nullptr;
 
 	if (s_texImageParam.textureFormat != GX_TEXFMT_NONE) {
-        u8 *vramTex;
-#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
-        if (s_texImageParam.textureOffset >= 0x80000)
-            vramTex = (u8 *)SIM_GetExtendedTextureStorage(s_texImageParam.textureOffset, 0);
-        else
-#endif
-            vramTex = (u8 *)getTextureVramBank() + s_texImageParam.textureOffset;
-        u8 *vramPltt = (u8 *)getTexPlttVramBank() + s_texPlttBase;
         const u32 pixels = s_texImageParam.textureSSize * s_texImageParam.textureTSize;
         u32 sourceSize = pixels, paletteSize = 0;
-        std::vector<u8> compressedSource, compressedPalette;
         switch (s_texImageParam.textureFormat) {
         case GX_TEXFMT_PLTT4: sourceSize = pixels / 4; paletteSize = 8; break;
         case GX_TEXFMT_PLTT16: sourceSize = pixels / 2; paletteSize = 32; break;
@@ -864,10 +855,33 @@ static G3Texture *G3SIM_AcquireTexture() {
         case GX_TEXFMT_A3I5: paletteSize = 64; break;
         case GX_TEXFMT_A5I3: paletteSize = 16; break;
         case GX_TEXFMT_DIRECT: sourceSize = pixels * 2; break;
-        case GX_TEXFMT_COMP4x4: {
+        case GX_TEXFMT_COMP4x4: sourceSize = pixels / 4; break;
+        default: SIM_assert_always(); return nullptr;
+        }
+
+        // A nonzero offset can hide an unmapped bank. Extended textures have their own storage.
+        u8 *bank = (u8 *)getTextureVramBank();
+        u8 *vramTex;
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+        if (s_texImageParam.textureOffset >= 0x80000) {
+            vramTex = (u8 *)SIM_GetExtendedTextureStorage(s_texImageParam.textureOffset, sourceSize);
+            if (!vramTex) return nullptr;
+        } else
+#endif
+        {
+            if (!bank) return nullptr;
+            vramTex = bank + s_texImageParam.textureOffset;
+        }
+        u8 *vramPltt = (u8 *)getTexPlttVramBank();
+        if (!vramPltt) return nullptr;
+        vramPltt += s_texPlttBase;
+
+        std::vector<u8> compressedSource, compressedPalette;
+        if (s_texImageParam.textureFormat == GX_TEXFMT_COMP4x4) {
+            if (!bank) return nullptr;
             const u32 blocks = pixels / 16;
             const u32 indexOffset = GX_COMP4x4_PLTT_IDX(s_texImageParam.textureOffset);
-            const u8 *indices = (u8 *)getTextureVramBank() + indexOffset;
+            const u8 *indices = bank + indexOffset;
             compressedSource.assign(vramTex, vramTex + blocks * 4);
             compressedSource.insert(compressedSource.end(), indices, indices + blocks * 2);
             compressedPalette.resize(blocks * 8, 0);
@@ -883,11 +897,7 @@ static G3Texture *G3SIM_AcquireTexture() {
             vramPltt = compressedPalette.data();
             sourceSize = compressedSource.size();
             paletteSize = compressedPalette.size();
-            break;
         }
-        default: SIM_assert_always(); return nullptr;
-        }
-        SIM_assert(vramTex != nullptr);
         // A VRAM address hints at a content key, never a texture pointer.
         // Validate every byte even on a hit: the game can write VRAM directly.
         static u64 recentKeys[4096];
