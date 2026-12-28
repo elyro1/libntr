@@ -71,6 +71,8 @@ void SIM_SetInternalResolutionAfterRender(int scale);
 // Applied after presentation; only the 3D target is multisampled.
 void SIM_Set3DAntialiasing(BOOL enabled);
 int SIM_Get3DAntialiasingSamples(void);
+// Material packs may need the field camera even when weather and shadows are off.
+BOOL SIM_HasMaterialShader(void);
 void SIM_SetLightingCorrection(BOOL enabled);
 // Analytic field primitives; zero restores ordinary model rendering.
 void SIM_SetFieldEffect(int mode, float phase);

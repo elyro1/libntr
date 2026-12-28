@@ -93,6 +93,9 @@ typedef struct {
     BOOL layeredFS;
     BOOL graphicsStats;
     char agbRom[160]; /* Filename in ctrdg, empty for an unused Slot-2 */
+    char shaderPack[160]; /* Folder under shaderpacks, empty for built-in shaders */
+    BOOL shaderFullScreen;
+    BOOL shaderLiveReload;
 } SIM_config_type;
 
 #ifdef __cplusplus
@@ -102,6 +105,7 @@ extern "C" {
 BOOL SIM_Config_LoadConfigFile(SIM_config_type * aConfig);
 float SIM_Config_ValidateFastForwardMultiplier(float multiplier);
 void SIM_Config_LoadDefaults(SIM_config_type * aConfig);
+BOOL SIM_Config_ValidShaderPack(const char *name);
 void SIM_Config_SaveConfigFile(SIM_config_type * aConfig);
 // Lists every setting with where its value came from (--print-config)
 void SIM_Config_PrintEffective(const SIM_config_type * aConfig, FILE * out);

@@ -45,6 +45,7 @@ extern "C" int NitroSpMain(void *arg);
 #include <simulator/sim_gui.hpp>
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
 #include <simulator/sim_layered_fs.h>
+#include <simulator/sim_shader_packs.hpp>
 #include <simulator/sim_ctrdg.h>
 #endif
 #include <simulator/sim_touch_cursor.hpp>
@@ -419,6 +420,7 @@ static GLint s_objWindowTexUnit = 9;
 // Shader Programs
 GLuint g3shaderProgramID;
 static GLuint g2shaderProgramID;
+static GLuint sBuiltInG2, sBuiltInG3;
 
 // VAOs
 static GLuint g2vertexArray;
@@ -442,6 +444,7 @@ void SIM_Set3DAntialiasing(BOOL enabled) {
 }
 
 int SIM_Get3DAntialiasingSamples(void) { return s3DTarget.Samples(); }
+BOOL SIM_HasMaterialShader(void) { return g3shaderProgramID != sBuiltInG3; }
 void SIM_SetLightingCorrection(BOOL enabled) { G3SIM_SetLightingCorrection(enabled); }
 void SIM_SetFieldEffect(int mode, float phase) { G3SIM_SetFieldEffect(mode, phase); }
 void SIM_SetFieldEmissiveEffect(int mode, float phase, float bloom) { G3SIM_SetFieldEmissiveEffect(mode, phase, bloom); }
@@ -732,12 +735,6 @@ BOOL SIM_GetArenaGroundCoord(float x, float z, float *s, float *t) {
 }
 
 
-// Shaders
-static GLint g2VertexShader;
-static GLint g2FragmentShader;
-static GLint myVertexShader;
-static GLint myFragmentShader;
-
 // GL Context
 static SDL_GLContext context;
 
@@ -948,6 +945,32 @@ static void ApplyPending3DAntialiasing(bool resolutionChanged) {
   sAntialiasApplied = sAntialiasRequested;
 }
 
+static void SelectShaders() {
+  GLuint g2 = sBuiltInG2, g3 = sBuiltInG3;
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+  const auto &pack = SIM::ShaderPacks::Update(s_SIM_config.shaderPack, s_SIM_config.shaderFullScreen,
+                                              s_SIM_config.shaderLiveReload);
+  if (pack.material) g3 = pack.material;
+  if (pack.world) g2 = pack.world;
+  if (g3 != g3shaderProgramID || g2 != g2shaderProgramID) {
+    glProgramUniform1i(g3, glGetUniformLocation(g3, "packWorld"), pack.world != 0);
+  }
+  if (pack.material || pack.world || pack.screen) {
+    const float time = SDL_GetTicks() * 0.001f;
+    for (GLuint program : { pack.material, pack.world, pack.screen }) {
+      if (program) glProgramUniform1f(program, glGetUniformLocation(program, "packTime"), time);
+    }
+  }
+#endif
+  if (g2 != g2shaderProgramID) {
+    g2shaderProgramID = g2;
+    glProgramUniform1i(g2, glGetUniformLocation(g2, "myTexture"), 0);
+    glProgramUniform1iv(g2, glGetUniformLocation(g2, "bgTexture"), 4, s_bgTexUnits);
+    glProgramUniform1iv(g2, glGetUniformLocation(g2, "objTexture"), 5, s_objTexUnits);
+  }
+  g3shaderProgramID = g3;
+}
+
 void *SIM_RenderInit(void *arg) {
 
 #ifdef SDL_HINT_WINDOWS_DPI_AWARENESS
@@ -1042,11 +1065,6 @@ void *SIM_RenderInit(void *arg) {
   glEnable(GL_DEBUG_OUTPUT);
   glDebugMessageCallback(MessageCallback, 0);
 
-  GLint status;
-  GLint logSize = 0;
-
-  GLchar *errorBuf;
-
   glGenTextures(4, s_bgTextureId);
   glActiveTexture(GL_TEXTURE0);
 
@@ -1136,43 +1154,6 @@ void *SIM_RenderInit(void *arg) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);                \
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, _width, _height, 0, GL_RGBA,        \
                GL_UNSIGNED_BYTE, NULL);
-
-#define CompileShaderCommon(_id, _source)                                      \
-  glShaderSource(_id, 1, &_source, NULL);                                      \
-  glCompileShader(_id);                                                        \
-  glGetShaderiv(_id, GL_COMPILE_STATUS, &status);                              \
-  if (status != GL_TRUE) {                                                     \
-    glGetShaderiv(g2FragmentShader, GL_INFO_LOG_LENGTH, &logSize);             \
-    errorBuf = static_cast<GLchar *>(malloc(logSize * sizeof(GLchar)));        \
-    glGetShaderInfoLog(_id, logSize, &logSize, (GLchar *)errorBuf);            \
-    printf("ERROR COMPILING _source SHADER:\n%s\n", errorBuf);                 \
-    free(errorBuf);                                                            \
-  }
-
-#define CompileVertexShader(_id, _source)                                      \
-  _id = glCreateShader(GL_VERTEX_SHADER);                                      \
-  CompileShaderCommon(_id, _source);
-
-#define CompileFragmentShader(_id, _source)                                    \
-  _id = glCreateShader(GL_FRAGMENT_SHADER);                                    \
-  CompileShaderCommon(_id, _source);
-
-#define LinkShader(_id, _vertex, _fragment)                                    \
-  glAttachShader(_id, _vertex);                                                \
-  glAttachShader(_id, _fragment);                                              \
-  glLinkProgram(_id);                                                          \
-  glGetError();                                                                \
-  glGetProgramiv(_id, GL_LINK_STATUS, &status);                                \
-  if (status != GL_TRUE) {                                                     \
-    glGetProgramiv(_id, GL_INFO_LOG_LENGTH, &logSize);                         \
-    errorBuf = (GLchar *)malloc(logSize * sizeof(GLchar));                     \
-    glGetProgramInfoLog(_id, logSize, &logSize, (GLchar *)errorBuf);           \
-    glGetError();                                                              \
-    printf("ERROR LINKING _id SHADER:\n%s\n", errorBuf);                       \
-    free(errorBuf);                                                            \
-  }                                                                            \
-  glValidateProgram(_id);                                                      \
-  glUseProgram(_id);
 
   GenerateTexture(dummyScreenTextureId, SIM_NDS_SCREEN_WIDTH,
                   SIM_NDS_SCREEN_HEIGHT * 2);
@@ -1309,33 +1290,22 @@ void *SIM_RenderInit(void *arg) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glActiveTexture(GL_TEXTURE0);
 
-  // Setup G3 Shader Program
-  g3shaderProgramID = glCreateProgram();
-  CompileVertexShader(myVertexShader, SIM::G3VertexShader);
-  CompileFragmentShader(myFragmentShader, SIM::G3FragmentShader);
-  LinkShader(g3shaderProgramID, myVertexShader, myFragmentShader);
+  // Keep the stock pair alive so even a failed live edit can revert immediately.
+  std::string shaderError;
+  sBuiltInG3 = SIM::BuildProgram(SIM::G3VertexShader, SIM::G3FragmentShader, shaderError);
+  sBuiltInG2 = SIM::BuildProgram(SIM::G2VertexShader, SIM::G2FragmentShader, shaderError);
+  if (!sBuiltInG3 || !sBuiltInG2) {
+    fprintf(stderr, "Built-in shader failure: %s\n", shaderError.c_str());
+    exit(EXIT_FAILURE);
+  }
+  SelectShaders();
   ResetFieldGrade();
   glProgramUniform1f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldEmissionWeight"), 1);
-
-  // Setup G2 Shader Program
-  g2shaderProgramID = glCreateProgram();
-  CompileVertexShader(g2VertexShader, SIM::G2VertexShader);
-  CompileFragmentShader(g2FragmentShader, SIM::G2FragmentShader);
-  LinkShader(g2shaderProgramID, g2VertexShader, g2FragmentShader);
 
   sFieldCoverage.Init(SIM::BloomVertexShader, SIM::FieldCoverageFragmentShader, s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT);
   sBloom.Init(SIM::BloomVertexShader, SIM::BloomFragmentShader);
   sBloom.Resize(s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT * 2, s_SIM_config.internalResolutionScale);
   glUseProgram(g2shaderProgramID);
-
-  GLint texUnitLoc = glGetUniformLocation(g2shaderProgramID, "myTexture");
-  glProgramUniform1i(g2shaderProgramID, texUnitLoc, 0);
-
-  // Set up the texture units in the shader
-  glUniform1iv(glGetUniformLocation(g2shaderProgramID, "bgTexture"), 4,
-               s_bgTexUnits);
-  glUniform1iv(glGetUniformLocation(g2shaderProgramID, "objTexture"), 5,
-               s_objTexUnits);
 
   glGenVertexArrays(1, &g2vertexArray);
   glBindVertexArray(g2vertexArray);
@@ -2534,6 +2504,9 @@ void *SIM_Render(void *arg) {
 
     // SUB engine
     DrawEngine(TRUE);
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    SIM::ShaderPacks::DrawScreen();
+#endif
 
     // Run VBlank Interrupt
     s_reg_GX_DISPSTAT |= REG_GX_DISPSTAT_VBLK_MASK;
@@ -2590,6 +2563,8 @@ void *SIM_Render(void *arg) {
     const u32 previousResolution = s_SIM_config.internalResolutionScale;
     ApplyPendingInternalResolution();
     ApplyPending3DAntialiasing(previousResolution != s_SIM_config.internalResolutionScale);
+    // All deferred draws have finished. The next frame uploads fresh uniforms.
+    SelectShaders();
 
     //Calculate full frametime (after swap)
     clock_gettime(CLOCK_MONOTONIC, &curTime);
@@ -2897,6 +2872,13 @@ int main(int argc, char *argv[]) {
     fflush(log);
   }
   G3SIM_DrawInit();
+  atexit([] {
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    SIM::ShaderPacks::Destroy();
+#endif
+    glDeleteProgram(sBuiltInG2);
+    glDeleteProgram(sBuiltInG3);
+  });
   atexit([] { sFieldCoverage.Destroy(); sSceneCapture.Destroy(); s3DTarget.Destroy(); G3SIM_ClearTextureCache(); });
 
 // Init Sockets (only needed on windows)

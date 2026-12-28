@@ -27,6 +27,7 @@ uniform float fieldEffectPhase;
 // Per-material weight of the light this pixel adds to the bloom pass.
 uniform float fieldEmissionWeight;
 uniform int fieldSurface;
+uniform bool packWorld;
 // World center and strength; radii xz and slope xz. See mode 23.
 uniform vec4 fieldContactShadow[2];
 uniform int fieldWorld;
@@ -96,6 +97,11 @@ layout (location = 0) out vec4 color;
 layout (location = 1) out vec4 fogData;
 // Light emitted by this pixel, blended like color so nearer surfaces occlude it.
 layout (location = 2) out vec4 emission;
+
+#ifdef SIM_PACK_MATERIAL
+uniform float packTime;
+vec3 packMaterial(vec3 rgb, vec2 uv, vec3 albedo, vec3 light, vec3 position, vec3 normal, int effect);
+#endif
 
 vec3 Grade(vec3 c)
 {
@@ -831,6 +837,13 @@ void main()
         canopyLevel = smoothstep(0.90, 0.98, abs(n.y) / max(length(n), 1e-12));
     }
     float fogDepth = depth * 2.0 - 1.0;
+    // Field geometry and arena scenery. Characters also use 3D polygons.
+    bool scenery = fieldSurface == 1 || (fieldEffectMode >= 30 && fieldEffectMode <= 34);
+#ifdef SIM_PACK_MATERIAL
+    vec3 surfaceNormal = cross(dFdx(world), dFdy(world));
+    surfaceNormal /= max(length(surfaceNormal), 1e-12);
+    if (dot(surfaceNormal, cameraWorld - world) < 0.0) surfaceNormal = -surfaceNormal;
+#endif
     vec4 fragInColor = weightedColor / colorWeight;
     // The division can leave opaque polygons just below 1, and the opaque pass
     // would drop those pixels.
@@ -1591,6 +1604,12 @@ void main()
             waterLight += amount;
         }
     }
+#ifdef SIM_PACK_MATERIAL
+    if (scenery) {
+        shadedColor.rgb = packMaterial(shadedColor.rgb, fragTexCoord, texel.rgb, fragInColor.rgb,
+                                       world, surfaceNormal, fieldEffectMode);
+    }
+#endif
     // Rain on world surfaces. The world position's screen-space derivatives
     // give the surface normal. Everything darkens and gets richer, and drops
     // burst on it. Up-facing paths and sand (mode 26) collect puddles.
@@ -1733,6 +1752,9 @@ void main()
         }
         fogData = vec4(fogColor.rgb, fogFactor);
     }
+    // DS green uses five bits. Carry the scenery tag in the spare bits of
+    // the same sample, through MSAA, coverage repair and arena scaling.
+    if (packWorld) fogData.g = (round(fogData.g * 31.0) * 8.0 + (scenery ? 6.0 : 0.0)) / 255.0;
 }
 )""
 

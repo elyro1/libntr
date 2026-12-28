@@ -128,6 +128,45 @@ vec4 sampleSmoothBg() {
     return vec4(clamp(c + (noise - 0.5) / 255.0, 0.0, 1.0), 1.0);
 }
 
+vec4 sampleScene(vec2 sceneCoord, out bool scenery) {
+    vec4 scene = texture(bgTexture[0], sceneCoord);
+    // Rendering into transparent black stores premultiplied RGB.
+    if (scene.a > 0.0) scene.rgb /= scene.a;
+    vec4 fog = texture(g3FogTexture, sceneCoord);
+    scenery = false;
+#ifdef SIM_PACK_WORLD
+    // Undo the tag in g3_fragment, restoring the original RGBA8 green.
+    float green = round(fog.g * 255.0);
+    scenery = mod(green, 8.0) >= 3.0;
+    fog.g = round(floor(green / 8.0) * (255.0 / 31.0)) / 255.0;
+#endif
+    if (!g3FogAlphaOnly) scene.rgb = mix(scene.rgb, fog.rgb, fog.a);
+    scene.a = mix(scene.a, g3FogAlpha, fog.a);
+    if (bloomStrength > 0.0) {
+        // Screen blending keeps bright sources from clipping to white.
+        vec2 bloomCoord = vec2(sceneCoord.x, (sceneCoord.y + float(topScreen)) * 0.5);
+        vec3 glow = min(texture(bloomTexture, bloomCoord).rgb * bloomStrength, vec3(1.0));
+        scene.rgb = 1.0 - (1.0 - clamp(scene.rgb, 0.0, 1.0)) * (1.0 - glow);
+    }
+    return scene;
+}
+
+#ifdef SIM_PACK_WORLD
+uniform float packTime;
+vec3 packPost(vec3 rgb, vec2 uv, vec2 texel);
+
+vec2 packExtent() {
+    return vec2(fieldWidth / 448.0, 1.0);
+}
+vec3 packSample(vec2 uv) {
+    vec2 halfPixel = 0.5 / vec2(textureSize(bgTexture[0], 0));
+    vec2 edge = 0.5 * (1.0 - packExtent()) + halfPixel;
+    vec2 coord = clamp(0.5 + (uv - 0.5) * packExtent(), edge, 1.0 - edge);
+    bool scenery;
+    return sampleScene(coord, scenery).rgb;
+}
+#endif
+
 vec4 sampleBg(int layer) {
     if (wideTrainerBanner) {
         if (layer == 3) {
@@ -153,18 +192,15 @@ vec4 sampleBg(int layer) {
     if (layer == 0 && bg0as3d != 0) {
         // The 3D target contains just the main engine, whichever screen it drives.
         vec2 sceneCoord = vec2(worldCoord.x, worldCoord.y * 2.0 - float(topScreen));
-        vec4 scene = texture(bgTexture[layer], sceneCoord);
-        // Rendering into transparent black stores premultiplied RGB. Recover
-        // the source color before applying fog and DS background blending.
-        if (scene.a > 0.0) scene.rgb /= scene.a;
-        vec4 fog = texture(g3FogTexture, sceneCoord);
-        if (!g3FogAlphaOnly) scene.rgb = mix(scene.rgb, fog.rgb, fog.a);
-        scene.a = mix(scene.a, g3FogAlpha, fog.a);
-        if (bloomStrength > 0.0) {
-            // Screen blending keeps bright sources from clipping to white.
-            vec3 glow = min(texture(bloomTexture, worldCoord).rgb * bloomStrength, vec3(1.0));
-            scene.rgb = 1.0 - (1.0 - clamp(scene.rgb, 0.0, 1.0)) * (1.0 - glow);
+        bool scenery;
+        vec4 scene = sampleScene(sceneCoord, scenery);
+#ifdef SIM_PACK_WORLD
+        if (scenery && scene.a > 0.0) {
+            vec2 uv = 0.5 + (sceneCoord - 0.5) / packExtent();
+            vec2 texel = 1.0 / (vec2(textureSize(bgTexture[0], 0)) * packExtent());
+            scene.rgb = packPost(scene.rgb, uv, texel);
         }
+#endif
         return scene;
     }
     // Field weather/shading overlays blend BG2 over the 3D world. Repeat

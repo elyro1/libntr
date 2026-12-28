@@ -64,6 +64,18 @@ static const SIM_ConfigKeyName sLegacyKeys[] = {
 static const char * ScreenLayoutTypeToString(SIM_config_screen_layout_type layout);
 static SIM_config_screen_layout_type StringToScreenLayoutType(const char * str);
 
+BOOL SIM_Config_ValidShaderPack(const char *name)
+{
+    size_t len = strlen(name);
+    if (!len || len >= sizeof(((SIM_config_type *)0)->shaderPack)
+        || name[0] == '.' || name[0] == ' ' || name[len - 1] == ' ' || name[len - 1] == '.'
+        || strpbrk(name, "/\\:;") || strstr(name, "##")) return FALSE;
+    for (size_t i = 0; i < len; ++i) {
+        if (iscntrl((unsigned char)name[i])) return FALSE;
+    }
+    return TRUE;
+}
+
 
 static int IniHandler(void* user, const char* section, const char* name,
                    const char* value, int line)
@@ -93,6 +105,23 @@ static int IniHandler(void* user, const char* section, const char* name,
     }
     if(MATCH("Mods", "Enabled")) {
         SET_BOOL(config->layeredFS);
+    }
+    if (MATCH("Shaders", "Pack")) {
+        if (*value && !SIM_Config_ValidShaderPack(value)) {
+            SIM_ConfigCheck_BadValue(&sCheck, section, name, value, line, "a folder name in shaderpacks");
+        } else {
+            strcpy(config->shaderPack, value);
+        }
+    }
+    if (MATCH("Shaders", "Target")) {
+        if (!strcmp(value, "World") || !strcmp(value, "Screen")) {
+            config->shaderFullScreen = !strcmp(value, "Screen");
+        } else {
+            SIM_ConfigCheck_BadValue(&sCheck, section, name, value, line, "World or Screen");
+        }
+    }
+    if (MATCH("Shaders", "LiveReload")) {
+        SET_BOOL(config->shaderLiveReload);
     }
 
     if (MATCH("Slot2", "Rom")) {
@@ -558,6 +587,9 @@ void SIM_Config_LoadDefaults(SIM_config_type * aConfig)
     aConfig->menuScalePercent = 0;
     aConfig->pauseWhileMenuOpen = FALSE;
     aConfig->layeredFS = FALSE;
+    aConfig->shaderPack[0] = 0;
+    aConfig->shaderFullScreen = FALSE;
+    aConfig->shaderLiveReload = TRUE;
     aConfig->agbRom[0] = 0;
     aConfig->graphicsStats = FALSE;
     aConfig->padSettings.touchCursor = FALSE;
@@ -754,6 +786,8 @@ static void WriteConfig(SIM_ConfigText *configFile, const SIM_config_type *aConf
     SIM_ConfigText_Printf(configFile, "ServerIp=%s\n", aConfig->netSettings.serverIp);
     SIM_ConfigText_Printf(configFile, "\n");
     SIM_ConfigText_Printf(configFile, "[Slot2]\nRom=%s\n\n", aConfig->agbRom);
+    SIM_ConfigText_Printf(configFile, "[Shaders]\nPack=%s\nTarget=%s\nLiveReload=%s\n\n",
+        aConfig->shaderPack, aConfig->shaderFullScreen ? "Screen" : "World", BoolToString(aConfig->shaderLiveReload));
     SIM_ConfigText_Printf(configFile, "[Mods]\n");
     SIM_ConfigText_Printf(configFile, "Enabled=%s\n", BoolToString(aConfig->layeredFS));
 }

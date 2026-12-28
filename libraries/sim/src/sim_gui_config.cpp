@@ -5,6 +5,7 @@
 #include "gui_internal.hpp"
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
 #include "simulator/sim_layered_fs.h"
+#include "simulator/sim_shader_packs.hpp"
 #include "simulator/sim_ctrdg.h"
 #endif
 
@@ -182,6 +183,64 @@ void DiagnosticsContents() {
     if (changed) SIM_Config_SaveConfigFile(config);
 }
 
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+static bool ShaderSettings(SIM_config_type *config) {
+    bool changed = false;
+    static bool createFailed;
+    ImGui::SeparatorText("Shader packs");
+    if (!BeginSettings("ShaderSettings")) return false;
+    SettingsRow("Shader pack", "Put each trusted pack in its own folder under shaderpacks/ beside the game.");
+    if (ImGui::BeginCombo("##ShaderPack", *config->shaderPack ? config->shaderPack : "Built-in")) {
+        static std::vector<std::string> packs;
+        if (ImGui::IsWindowAppearing()) packs = ShaderPacks::Discover();
+        if (ImGui::Selectable("Built-in", !*config->shaderPack)) {
+            config->shaderPack[0] = 0;
+            changed = true;
+        }
+        ImGui::Separator();
+        for (const auto &pack : packs) {
+            ImGui::PushID(pack.c_str());
+            if (ImGui::Selectable(pack.c_str(), pack == config->shaderPack)) {
+                SDL_strlcpy(config->shaderPack, pack.c_str(), sizeof(config->shaderPack));
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+        if (packs.empty()) ImGui::TextDisabled("No packs found");
+        ImGui::EndCombo();
+    }
+    if (ImGui::Button("Create example pack")) {
+        std::string name;
+        createFailed = !ShaderPacks::CreateExample(name);
+        if (!createFailed) {
+            SDL_strlcpy(config->shaderPack, name.c_str(), sizeof(config->shaderPack));
+            changed = true;
+        }
+    }
+    if (*config->shaderPack) {
+        SettingsRow("Post-processing", "World keeps menus and sprites sharp. Screen includes the game UI.");
+        int target = config->shaderFullScreen ? 1 : 0;
+        if (ImGui::Combo("##ShaderTarget", &target, "3D world\0Whole screen\0")) {
+            config->shaderFullScreen = target;
+            changed = true;
+        }
+        SettingsRow("Live reload", "Save a file to preview edits. Resume if the 3D scene is paused.");
+        bool live = config->shaderLiveReload;
+        if (ImGui::Checkbox("##ShaderLive", &live)) {
+            config->shaderLiveReload = live;
+            changed = true;
+        }
+        if (ImGui::Button("Reload now")) ShaderPacks::RequestReload();
+    }
+    ImGui::EndTable();
+    if (createFailed) ImGui::TextWrapped("Could not create the example in shaderpacks/. Check folder permissions.");
+    if (!changed && !ShaderPacks::Error().empty()) {
+        ImGui::TextWrapped("Using built-in shaders. %s", ShaderPacks::Error().c_str());
+    }
+    return changed;
+}
+#endif
+
 void GraphicsTimingContents() {
     auto *config = SIM_GetConfigPtr();
     bool changed = false;
@@ -201,6 +260,9 @@ void GraphicsTimingContents() {
     bool cap = config->capFrameRate;
     if (ImGui::Checkbox("##Cap", &cap)) { config->capFrameRate = cap; changed = true; }
     ImGui::EndTable();
+#if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
+    changed |= ShaderSettings(config);
+#endif
     if (changed) SIM_Config_SaveConfigFile(config);
 }
 

@@ -68,6 +68,8 @@ void Load() {
 void PushKey(SDL_Keycode key, bool down) {
     SDL_Event ev{};
     ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    // ImGui ignores keyboard events that don't identify the game window.
+    ev.key.windowID = SDL_GetWindowID(SDL_GL_GetCurrentWindow());
     ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
     ev.key.keysym.sym = key;
     ev.key.keysym.scancode = SDL_GetScancodeFromKey(key);
