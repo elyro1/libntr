@@ -781,12 +781,13 @@ u8 s_mosaicTable[16][256];
 static u8 isMouseDown = 0;
 static SIM::Input::TouchCursor sTouchCursor;
 static SDL_GameController *sTouchController;
-static bool sCursorRequested;
+// Presentations left to draw the cursor for. A 30 Hz screen reads it once for every two.
+static int sCursorFrames;
 
 BOOL SIM_ReadTouchCursor(int *x, int *y, BOOL *down) {
   if (s_SIM_config.screenLayout != SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY ||
       !sTouchCursor.active || SIM::GUI::IsEnabled()) return FALSE;
-  sCursorRequested = true;
+  sCursorFrames = 3;
   *x = (int)sTouchCursor.x;
   *y = (int)sTouchCursor.y;
   *down = sTouchCursor.down;
@@ -803,8 +804,8 @@ static bool IsSwapScreensKey(const SDL_Keysym &key) {
 
 static void DrawTouchCursor(int w, int h) {
   const bool single = s_SIM_config.screenLayout == SIM_CONFIG_SCREEN_LAYOUT_TOP_ONLY;
-  const bool visible = !single || sCursorRequested;
-  sCursorRequested = false;
+  const bool visible = !single || sCursorFrames > 0;
+  if (sCursorFrames > 0) sCursorFrames--;
   if (!visible || !sTouchCursor.active || SIM::GUI::IsEnabled()) return;
 
   const int width = single ? SDL_min(w, h * 4 / 3) : (int)(s_TouchPanelCoords[2] - s_TouchPanelCoords[0]);
