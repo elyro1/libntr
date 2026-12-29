@@ -507,6 +507,12 @@ vec3 MeadowTurf(vec2 p)
     return mix(green, vec3(0.43, 0.70, 0.51), smoothstep(36.0, 80.0, distance));
 }
 
+// Bend reflections with the same swell that shades the sea.
+float ArenaSwell(vec2 p, float tick)
+{
+    return ValueNoise(p * vec2(0.20, 0.85) + vec2(tick * 0.23, 0.0), 1.0);
+}
+
 // Layer flat cool bands over the water palette. Short dashes move on
 // stepped frames, fading before they become subpixel at the horizon.
 vec3 ArenaPixelSea(vec3 water, vec2 p, float reach, float time)
@@ -515,7 +521,7 @@ vec3 ArenaPixelSea(vec3 water, vec2 p, float reach, float time)
     vec3 sky = ArenaRow(0);
     vec3 light = mix(sky, vec3(ArenaLuma(sky)), 0.6);
     float visibility = 1.0 - smoothstep(0.22, 0.58, reach);
-    float wave = ValueNoise(p * vec2(0.20, 0.85) + vec2(tick * 0.23, 0.0), 1.0);
+    float wave = ArenaSwell(p, tick);
     vec3 c = mix(water * vec3(0.38, 0.82, 0.96), light * vec3(0.14, 0.62, 0.92), 0.48);
     c *= 1.0 + (step(0.36, wave) + step(0.72, wave) - 1.0) * 0.10 * visibility;
     c = mix(c, ArenaPixelHaze(sky), smoothstep(0.28, 1.0, reach) * 0.80);
@@ -1357,8 +1363,7 @@ void main()
     // -1 to 1 up the screen), shown at the point of the ground each pixel
     // looks at. How far that point is from the ground under the line, towards
     // the camera, tells how high up the sprite the pixel's part of the image
-    // is: the image fades with it. On water the swell shifts the image's rows
-    // sideways and breaks it into streaks, more the further from the sprite.
+    // is: the image fades with it.
     if (fieldEffectMode == 35) {
         vec2 ndc = (gl_FragCoord.xy - depthViewport.xy) * 2.0 / depthViewport.zw - 1.0;
         vec3 ray = worldFromClip * vec3(ndc, 1.0);
@@ -1379,20 +1384,19 @@ void main()
         float nearerW = groundW * (onPlatform ? 0.95 : 0.998);
         gl_FragDepth = clamp(useWBuffer == 1 ? nearerW * (4096.0 / 16777215.0)
             : (arenaDepth.x + arenaDepth.y / nearerW) * 0.5 + 0.5, 0.0, 1.0);
-        float time = arena[0].x;
         float ripple = arena[7].z;
         vec2 uv = fragTexCoord;
-        float streak = 1.0;
+        float opacity = arena[7].x;
         if (ripple > 0.0) {
-            // Shift whole strips, leaving the sprite silhouette legible.
-            float row = floor(ground.y * 3.0);
-            float wave = sin(row * 1.4 + floor(time * 8.0) * 0.30);
+            float tick = floor(arena[0].x * 8.0) / 8.0;
+            float wave = ArenaSwell(ground, tick) * 2.0 - 1.0;
             float perPixel = max(length(dFdx(ground)), 0.00001);
-            uv += dFdx(fragTexCoord) * (round(wave) * 0.07 * ripple / perPixel);
-            streak = wave < -0.5 ? 0.38 : 0.80;
+            uv += dFdx(fragTexCoord) * (wave * 0.07 * ripple / perPixel);
+            // Keep the old average opacity without dimming entire rows.
+            opacity *= 0.66;
         }
         vec4 image = texture(myTexture, uv);
-        float alpha = image.a * fragInColor.a * arena[7].x * streak * (1.0 - smoothstep(0.0, max(arena[7].y, 0.01), height));
+        float alpha = image.a * fragInColor.a * opacity * (1.0 - smoothstep(0.0, max(arena[7].y, 0.01), height));
         // None far out, where the ground fades into its horizon
         alpha *= 1.0 - smoothstep(0.40, 0.92, length(ground) / max(arena[1].w, 1.0));
         if (alpha < 0.02)
