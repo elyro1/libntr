@@ -1195,7 +1195,11 @@ void G3SIM_DrawItems()
         ApplyFieldEffect(item->fieldEffectMode, item->fieldEffectPhase, item->fieldEffectBloom, item->fieldSurface, item->fieldContactShadow);
 		G3SIM_ApplyPolygonRasterState(item->polygonAttr);
 		glDepthMask(item->polygonAttr.translucentDepth ? GL_TRUE : GL_FALSE);
-		glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "alphaPass"), 2);
+        // Shadows and glows tint existing coverage. Source-atop keeps empty
+        // space transparent even when a light quad extends past the floor.
+        bool surfaceTint = item->fieldEffectMode == 1 || item->fieldEffectMode == 7 || item->fieldEffectMode == 23;
+        glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "alphaPass"), surfaceTint ? 3 : 2);
+        if (surfaceTint) glBlendFuncSeparatei(0, GL_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
         // Field-effect overlays (shadows, light pools, water, cones) keep the
         // fog of the surface underneath. Their own depth, raised or biased
@@ -1223,6 +1227,7 @@ void G3SIM_DrawItems()
                     glQueryCounter(timer.end, GL_TIMESTAMP);
                     sWaterPending.push_back(timer);
                 }
+                if (surfaceTint) glBlendFuncSeparatei(0, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 if (keepFog) glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
                 free(item->verts);

@@ -1560,7 +1560,7 @@ void main()
     // pixels write depth by default, even when they share the same polygon.
     if(shadedColor.a <= 0.0 ||
        (alphaPass == 1 && shadedColor.a < 1.0) ||
-       (alphaPass == 2 && shadedColor.a >= 1.0)) {
+       (alphaPass >= 2 && shadedColor.a >= 1.0)) {
         discard;
     }
     
@@ -1730,6 +1730,8 @@ void main()
     // Debug view of the emission buffer, plus the ground pools.
     if (fieldEmissionOnly != 0 && fieldEffectMode != 7) shadedColor.rgb = emitted;
     color = shadedColor;
+    // Source-atop uses premultiplied RGB and preserves the surface alpha.
+    if (alphaPass == 3) color.rgb *= color.a;
     // Ground pools and other translucent glows neither emit nor occlude light.
     emission = vec4(emitted * fieldEmissionWeight, fieldEffectMode == 7 ? 0.0 : shadedColor.a);
     // Without fog the color is free to tell sprites apart; see sceneSprites.
