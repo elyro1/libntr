@@ -1213,7 +1213,8 @@ void G3SIM_DrawItems()
         // Field-effect overlays (shadows, light pools, water, cones) keep the
         // fog of the surface underneath. Their own depth, raised or biased
         // towards the camera, would otherwise cut less foggy holes into it.
-        bool keepFog = item->fieldEffectMode != 0;
+        // Reflective water (27) is the surface itself, including its fog.
+        bool keepFog = item->fieldEffectMode != 0 && item->fieldEffectMode != 27;
         if (keepFog) glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         GLint first = UploadDrawVertices(item->verts, item->vertsCount);
                 WaterTimer timer = { };
