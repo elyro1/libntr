@@ -3,6 +3,7 @@
 #include "simulator/sim_gui.hpp"
 #include "simulator/imgui/imgui.hpp"
 #include "gui_internal.hpp"
+#include <algorithm>
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
 #include "simulator/sim_layered_fs.h"
 #include "simulator/sim_shader_packs.hpp"
@@ -108,9 +109,14 @@ void GeneralContents() {
         changed = true;
     }
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
-    SettingsRow("GBA Slot-2", "Put your .gba ROM and matching 128 KiB .sav in the ctrdg folder next to the game. "
-        "Restart to apply. Migration changes both saves and creates numbered backups.");
+    SettingsRow("GBA Slot-2");
+    const float slotWidth = std::min(ImGui::GetIO().DisplaySize.x * .9f,
+        std::max(ImGui::CalcItemWidth(), ImGui::GetFontSize() * 28));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(slotWidth, 0), ImVec2(slotWidth, ImGui::GetIO().DisplaySize.y * .8f));
     if (ImGui::BeginCombo("##Slot2", config->agbRom[0] ? config->agbRom : "Empty")) {
+        ImGui::TextWrapped("Put the .gba ROM and matching 128 KiB .sav in the ctrdg folder next to the game. Restart to apply your selection.");
+        ImGui::TextWrapped("Migration changes both saves and creates numbered backups.");
+        ImGui::Separator();
         if (ImGui::Selectable("Empty", !config->agbRom[0])) {
             config->agbRom[0] = 0;
             changed = true;

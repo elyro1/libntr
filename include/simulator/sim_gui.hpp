@@ -9,7 +9,7 @@
 namespace SIM::GUI {
 
 enum class Page {
-    General, Graphics, SpeedText, Controls, Gameplay, Tools, Multiplayer,
+    General, Graphics, SpeedText, Controls, Gameplay, Help, Tools, Multiplayer,
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
     Mods,
 #endif

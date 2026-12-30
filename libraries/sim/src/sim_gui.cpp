@@ -27,7 +27,7 @@ static float sScale = 1.0f;
 static std::function<void(std::string)> sFileDialogCallback;
 
 static const char *const sPageNames[] = {
-    "General", "Graphics", "Speed & text", "Controls", "Gameplay",
+    "General", "Graphics", "Speed & text", "Controls", "Gameplay", "Help",
     "Cheats & tools", "Multiplayer",
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
     "Mods",
@@ -37,7 +37,7 @@ static const char *const sPageNames[] = {
 
 void __attribute__((weak)) ProjectPage(Page page) {
     if (page == Page::SpeedText) FastForwardContents();
-    else if (page == Page::Graphics || page == Page::Tools || page == Page::Gameplay)
+    else if (page == Page::Graphics || page == Page::Tools || page == Page::Gameplay || page == Page::Help)
         ImGui::TextWrapped("This application does not provide additional settings here.");
 }
 bool __attribute__((weak)) ProjectBack(Page) { return false; }
@@ -346,8 +346,8 @@ void Main() {
     }
     if (!stackedFooter) ImGui::SameLine();
     if (ImGui::Button(resume)) SetEnabled(false);
-    // The project's Gameplay page edits rules that are stored along with the game's save.
-    const char *saveHint = sPage == Page::Gameplay ? "Kept when you save the game" : "Settings save automatically";
+    // Gameplay rules and journal entries are stored with the game's save.
+    const char *saveHint = (sPage == Page::Gameplay || sPage == Page::Help) ? "Kept when you save the game" : "Settings save automatically";
     if (footerWidth > (stackedFooter ? resumeWidth : controlsWidth) + style.ItemSpacing.x +
             ImGui::CalcTextSize(saveHint).x) {
         ImGui::SameLine();
