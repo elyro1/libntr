@@ -129,6 +129,20 @@ extern "C" void SIM_Autopilot_Frame(void) {
     }
 }
 
+// Whether one of the next two frames is due to be saved, so fast-forward must
+// draw it: at 30 FPS the second shows what was drawn in the first
+extern "C" bool SIM_Autopilot_ShotDue(void) {
+    if (!sPendingShot.empty()) {
+        return true;
+    }
+    for (size_t i = sNext; i < sCommands.size() && sCommands[i].frame <= sFrame + 2; i++) {
+        if (sCommands[i].kind == "shot") {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Saves the next presented frame, for the game's own debug tools
 extern "C" void SIM_Autopilot_RequestShot(const char *path) {
     sPendingShot = path;

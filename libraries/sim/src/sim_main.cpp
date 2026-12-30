@@ -259,6 +259,33 @@ static constexpr u64 sNormalFrameBudgetNs = 16600000;
 static float sEffectiveSpeed = 1.0f;
 
 extern "C" bool SIM_Autopilot_KeyHeld(SDL_Keycode key);
+extern "C" bool SIM_Autopilot_ShotDue(void);
+
+// Fast-forward runs more frames than a display can show. Those that would be
+// replaced before anyone saw them run the game but draw nothing: the 3D target
+// keeps the last drawn image, and the window is neither redrawn nor swapped.
+static bool sSkipFrame = false;
+static bool s3DClearPending = false;
+static u64 sLastPresentNs;
+static int sFramesPastDue;
+
+// Decides about the next frame before the game starts to draw it.
+static void UpdateFrameSkip(u64 now) {
+  if (!sSkipFrame) sLastPresentNs = now;
+  // A held main screen is captured from, and fades over, drawn frames.
+  const bool held = s_HoldRequested || s_HoldCaptured || s_ReleaseRequested || s_HeldFadeLeft > 0;
+  const u64 budget = (u64)(sNormalFrameBudgetNs / sEffectiveSpeed);
+  // Half a frame of slack: draw at the frame nearest to the display's pace.
+  sSkipFrame = sFastForwardActive && !held && !SIM_Autopilot_ShotDue()
+      && now + budget + budget / 2 < sLastPresentNs + sNormalFrameBudgetNs;
+  // At 30 FPS the game shows each 3D image for two frames and draws it in the
+  // first only. When that one was skipped, wait for the next image, unless the
+  // game has stopped drawing: then the last drawn image stands in.
+  if (G3SIM_SwapBuffersCalledThisFrame()) G3SIM_ClearDroppedDraws();
+  sFramesPastDue = sSkipFrame ? 0 : sFramesPastDue + 1;
+  if (sFastForwardActive && G3SIM_HasDroppedDraws() && sFramesPastDue <= 3) sSkipFrame = true;
+  G3SIM_SetSkipDrawing(sSkipFrame);
+}
 
 static void UpdateFastForward(SDL_Window *gameWindow) {
   const Uint8 *keys = SDL_GetKeyboardState(nullptr);
@@ -538,6 +565,7 @@ static struct {
 void SIM_CaptureFieldScene(void) {
   G3SIM_FlushArray();
   G3SIM_DrawItems();
+  if (sSkipFrame) return;
   const int scale = s_SIM_config.internalResolutionScale;
   sCapturedScene.current = sSceneCapture.Run(s3DTarget.DrawFramebuffer(g3FrameBuffer), g3FrameBuffer, s_MaxViewWidth, SIM_NDS_SCREEN_HEIGHT, scale);
   sCapturedScene.wBuffer = s_SIM_useWBuffer;
@@ -2079,29 +2107,31 @@ void *SIM_Render(void *arg) {
 
   // Draw the translucent 3D stuff
   G3SIM_DrawItems();
-  s3DTarget.Resolve(g3FrameBuffer);
-  sFieldCoverageApplied = sFieldCoverageRepair && s_SIM_config.internalResolutionScale == 1
-      && !s3DTarget.Enabled() && sFieldCoverage.Ready();
-  if (sFieldCoverageApplied) sFieldCoverage.Run(g3RenderTextureId, g3FogTextureId);
-  sBloomApplied = sBloom.Ready() ? sBloomRequested : 0;
-  if (sBloomApplied > 0) {
-    sBloom.Run(g3EmissionTextureId, s_MaxViewWidth * s_SIM_config.internalResolutionScale,
-        SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale, s_reg_GX_POWCNT >> 15);
-  }
-  // At large internal resolutions, average the supersampled world instead of
-  // selecting just four source texels. This also smooths edges when the MSAA
-  // memory budget is exceeded. Sprite/UI layer textures keep their own filters.
-  {
-    GLint activeTexture, texture;
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
-    glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
-    glBindTexture(GL_TEXTURE_2D, g3RenderTextureId);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-        sAntialiasApplied ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-    if (sAntialiasApplied) glGenerateMipmap(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glActiveTexture(activeTexture);
+  if (!sSkipFrame) {
+    s3DTarget.Resolve(g3FrameBuffer);
+    sFieldCoverageApplied = sFieldCoverageRepair && s_SIM_config.internalResolutionScale == 1
+        && !s3DTarget.Enabled() && sFieldCoverage.Ready();
+    if (sFieldCoverageApplied) sFieldCoverage.Run(g3RenderTextureId, g3FogTextureId);
+    sBloomApplied = sBloom.Ready() ? sBloomRequested : 0;
+    if (sBloomApplied > 0) {
+      sBloom.Run(g3EmissionTextureId, s_MaxViewWidth * s_SIM_config.internalResolutionScale,
+          SIM_NDS_SCREEN_HEIGHT * s_SIM_config.internalResolutionScale, s_reg_GX_POWCNT >> 15);
+    }
+    // At large internal resolutions, average the supersampled world instead of
+    // selecting just four source texels. This also smooths edges when the MSAA
+    // memory budget is exceeded. Sprite/UI layer textures keep their own filters.
+    {
+      GLint activeTexture, texture;
+      glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+      glActiveTexture(GL_TEXTURE0);
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+      glBindTexture(GL_TEXTURE_2D, g3RenderTextureId);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+          sAntialiasApplied ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+      if (sAntialiasApplied) glGenerateMipmap(GL_TEXTURE_2D);
+      glBindTexture(GL_TEXTURE_2D, texture);
+      glActiveTexture(activeTexture);
+    }
   }
 
   do {
@@ -2496,14 +2526,16 @@ void *SIM_Render(void *arg) {
     s_reg_GX_DISPSTAT = (s_reg_GX_DISPSTAT & ~statusMask) | (savedDisplayStatus & statusMask);
     s_reg_GX_VCOUNT = SIM_NDS_SCREEN_HEIGHT;
 
-    // Draw MAIN engine
-    DrawEngine(FALSE);
+    if (!sSkipFrame) {
+      // Draw MAIN engine
+      DrawEngine(FALSE);
 
-    // SUB engine
-    DrawEngine(TRUE);
+      // SUB engine
+      DrawEngine(TRUE);
 #if defined(SDK_BUILD_LINUX) || defined(SDK_BUILD_WIN64)
-    SIM::ShaderPacks::DrawScreen();
+      SIM::ShaderPacks::DrawScreen();
 #endif
+    }
 
     // Run VBlank Interrupt
     s_reg_GX_DISPSTAT |= REG_GX_DISPSTAT_VBLK_MASK;
@@ -2551,8 +2583,10 @@ void *SIM_Render(void *arg) {
     // high-refresh displays and on drivers that ignore the swap interval.
     if (paced && swapInterval == 0) WaitForFrameDeadline(deadline);
     const u64 profileSwapStart = SIM_ProfileNow();
-    SIM_Autopilot_BeforeSwap(drawableWidth, drawableHeight);
-    SDL_GL_SwapWindow(window);
+    if (!sSkipFrame) {
+      SIM_Autopilot_BeforeSwap(drawableWidth, drawableHeight);
+      SDL_GL_SwapWindow(window);
+    }
     const u64 profileSwapEnd = SIM_ProfileNow();
     if (paced && swapInterval != 0) WaitForFrameDeadline(deadline);
     const u64 profileWaitEnd = SIM_ProfileNow();
@@ -2568,7 +2602,7 @@ void *SIM_Render(void *arg) {
     frameNs = ((curTime.tv_sec - s_SIM_lastFrameEnd.tv_sec) * 1000000000) +
               (curTime.tv_nsec - s_SIM_lastFrameEnd.tv_nsec);
     sFullFrameTime = frameNs;
-    SIM_ProfileFrame(sRenderFrameTime, profileSwapStart - profileWaitStart + profileWaitEnd - profileSwapEnd, profileSwapEnd - profileSwapStart, frameNs, SDL_GL_GetSwapInterval(), sEffectiveSpeed);
+    SIM_ProfileFrame(sRenderFrameTime, profileSwapStart - profileWaitStart + profileWaitEnd - profileSwapEnd, profileSwapEnd - profileSwapStart, frameNs, SDL_GL_GetSwapInterval(), sEffectiveSpeed, !sSkipFrame);
 
 
     clock_gettime(CLOCK_MONOTONIC, &s_SIM_lastFrameEnd);
@@ -2604,8 +2638,12 @@ void *SIM_Render(void *arg) {
   glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWorld"), 0);
   glProgramUniform1f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "fieldWetness"), 0);
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "rain"), 0, 0, 0, 0);
-  sCapturedScene.last = sCapturedScene.current;
-  sCapturedScene.current = false;
+  // A skipped frame leaves the last capture in place.
+  if (!sSkipFrame) {
+    sCapturedScene.last = sCapturedScene.current;
+    sCapturedScene.current = false;
+  }
+  UpdateFrameSkip(FrameClockNs());
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "groundMist"), 0, 0, 0, 0);
   glProgramUniform4f(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "canopyLight"), 0, 0, 0, 0);
   glProgramUniform1i(g3shaderProgramID, glGetUniformLocation(g3shaderProgramID, "emitterCount"), 0);
@@ -2641,12 +2679,15 @@ u64 SIM_GetFullFrameTime() {
 void SIM_PreRenderVBlank() { SDL_SemPost(vcountVblankSemaphore); }
 
 void SIM_PostRenderVBlank() {
-  if (G3SIM_SwapBuffersCalledThisFrame()) {
+  if (G3SIM_SwapBuffersCalledThisFrame()) s3DClearPending = true;
+  G3SIM_ResetSwapBuffersCall();
+  // The last drawn image stays until a frame that draws replaces it.
+  if (s3DClearPending && !sSkipFrame && !G3SIM_HasDroppedDraws()) {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glStencilMask(0xff);
     glClearStencil(0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    G3SIM_ResetSwapBuffersCall();
+    s3DClearPending = false;
   }
   // Reset Vcount
   s_reg_GX_VCOUNT = 0;

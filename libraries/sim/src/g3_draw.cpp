@@ -595,8 +595,13 @@ static GLuint s_G3DrawVertexBuffer;
 // make the driver wait for the GPU's previous draw, especially at high resolution.
 static constexpr int kStreamVertexCapacity = G3_DRAW_MAX_VERTS * 8;
 static int sStreamVertexCursor;
+static bool sSkipDrawing, sDroppedDraws;
+void G3SIM_SetSkipDrawing(BOOL skip) { sSkipDrawing = skip != FALSE; }
+BOOL G3SIM_HasDroppedDraws(void) { return sDroppedDraws; }
+void G3SIM_ClearDroppedDraws(void) { sDroppedDraws = false; }
 static GLint UploadDrawVertices(const G3SIM_Vertex_t *vertices, int count)
 {
+    if (sSkipDrawing) return 0;
     SIM_assert(count <= kStreamVertexCapacity);
     glBindVertexArray(s_G3DrawVertexArray);
     glBindBuffer(GL_ARRAY_BUFFER, s_G3DrawVertexBuffer);
@@ -710,6 +715,10 @@ static void G3SIM_ApplyDepthViewport()
 
 static void DrawTriangles(GLint first, GLsizei count)
 {
+    if (sSkipDrawing) {
+        sDroppedDraws = true;
+        return;
+    }
     sStats.draws++;
     sStats.triangles += count / 3;
     glDrawArrays(GL_TRIANGLES, first, count);

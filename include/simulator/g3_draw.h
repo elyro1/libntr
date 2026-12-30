@@ -59,6 +59,11 @@ void G3SIM_DrawWaterTiles(const VecFx32 *tiles, const u32 *corners, int count, f
 void G3SIM_SetWaterProfiling(BOOL enabled);
 float G3SIM_GetWaterGpuMs(void);
 void G3SIM_DrawItems();
+// Queued draws are dropped, but their state still applies.
+void G3SIM_SetSkipDrawing(BOOL skip);
+// Whether any were since the last G3SIM_ClearDroppedDraws.
+BOOL G3SIM_HasDroppedDraws(void);
+void G3SIM_ClearDroppedDraws(void);
 
 #ifdef __cplusplus
 }

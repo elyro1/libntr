@@ -38,6 +38,10 @@ accepts 1–10 (including fractional values); the default is 5. Missing or inval
 values use the default, and numeric values outside the range are clamped.
 Keyboard capture, focus loss, and game-logic pause return playback to 1×.
 
+While it is held, only the frames a 60 Hz display can show are drawn (about one
+in five at 5×). The others run the game without drawing or swapping, so the
+speed depends on the CPU rather than on the internal resolution or effects.
+
 Games opt sound players into accelerated timing with the simulator-only
 `NNS_SndPlayerSetFastForward(logicalPlayerNo, enabled)` bridge in libntrsystem.
 It transfers the policy to each allocated runtime player through queued libntr

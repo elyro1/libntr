@@ -21,7 +21,7 @@ u64 SIM_ProfileNow(void);
 void SIM_ProfileAdd(int counter, u64 value);
 void SIM_ProfileSet(int counter, u64 value);
 void SIM_ProfileContext(int x, int z, int header, int matrix, int speed);
-void SIM_ProfileFrame(u64 work, u64 wait, u64 swap, u64 full, int vsync, float speed);
+void SIM_ProfileFrame(u64 work, u64 wait, u64 swap, u64 full, int vsync, float speed, BOOL drawn);
 #ifdef __cplusplus
 }
 #endif
